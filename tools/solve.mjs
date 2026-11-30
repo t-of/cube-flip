@@ -36,8 +36,32 @@ const solve = (st, maxD = 16) => solveState(CF.init(st), maxD);
 const parts = (st) => [...(st.turns || []).map((x) => ['turns', x]), ...(st.walls || []).map((x) => ['walls', x])];
 const without = (st, k) => { const [key, a] = parts(st)[k]; return { ...st, [key]: st[key].filter((x) => x !== a) }; };
 // 抜くと最短が増えるか解けなくなる（best 手以内で解けない）
+// 釘 1 本を抜いたとき、best 手以内で解ける形の集まりが変わるか（最短が縮む場合も含む）。S=最短が縮む、O=最短は同じで別の解が増える、-=変わらない
+function solSet(st, maxD) {
+  const s0 = CF.init(st), out = new Set(), seen = new Set([CF.key(s0)]);
+  let front = [s0];
+  for (let d = 0; front.length && d <= maxD; d++) {
+    const next = [];
+    for (const s of front) {
+      if (CF.walk(s).ok) out.add(s.h.join(''));
+      if (d === maxD) continue;
+      for (const m of CF.moves(s.h)) { const g = CF.apply(s, m), k = CF.key(g); if (!seen.has(k)) { seen.add(k); next.push(g); } }
+    }
+    front = next;
+  }
+  return out;
+}
+function pinKind(st, best, k) {
+  const free = { ...st, pins: st.pins.filter((_, x) => x !== k) };
+  if (solve(free, best - 1) !== -1) return 'S';
+  const a = solSet(st, best), b = solSet(free, best);
+  const r = b.size !== a.size ? 'O' : '-';
+  CF.setPins(st.pins);
+  return r;
+}
+const pinsNeeded = (st, best) => (st.pins || []).every((_, k) => pinKind(st, best, k) !== '-');
 const needed = (st, best) => solve(st, best) === -1;
-const allNeeded = (st, best) => parts(st).every((_, k) => needed(without(st, k), best));
+const allNeeded = (st, best) => parts(st).every((_, k) => needed(without(st, k), best)) && pinsNeeded(st, best);
 const wallsNeeded = (st, best) => (st.walls || []).length > 0 && needed({ ...st, walls: [] }, best);
 
 // 解の道すじ（1 つ）の手と、壁を登り降りした回数
@@ -136,14 +160,19 @@ if (process.argv[2] === 'gen') {
   const tries = Number(process.argv[6] || 3000);
   const minM = Number(process.argv[7] || 0), maxM = Number(process.argv[8] || 5);
   const found = {};
+  const nPins = Number(process.env.PINS || 0);
   for (let t = 0; t < tries && want.some((w) => !found[w]); t++) {
     const w = want[ri(want.length)];
     if (found[w]) continue;
+    // 釘の列を先に決める（以降の手は釘の列を変えない）
+    const pins = [];
+    while (pins.length < nPins) { const c = [ri(A), ri(B)]; if (!pins.some((q) => q[0] === c[0] && q[1] === c[1])) pins.push(c); }
+    CF.setPins(pins);
     // 始めの形（立方体、またはランダムな平面分割）から w 手ほど裏返した形を目標にする
     let s = { h: new Array(A * B).fill(C), marks: [] };
     if (rand) {
       const k = 8 + ri(60);
-      for (let n = 0; n < k; n++) { const ms = CF.moves(s.h); s = CF.apply(s, ms[ri(ms.length)]); }
+      for (let n = 0; n < k; n++) { const ms = CF.moves(s.h); if (!ms.length) break; s = CF.apply(s, ms[ri(ms.length)]); }
     }
     const H0 = s.h.slice();
     if (rand && H0.every((v) => v === H0[0])) continue;   // 平らな形は立方体と変わらない
@@ -186,6 +215,7 @@ if (process.argv[2] === 'gen') {
     let back = { h: H, marks };
     for (let n = seq.length - 1; n >= 0; n--) back = CF.apply(back, CF.inverse(seq[n]));
     const st = rand ? { h0: H0, turns: [], walls: [] } : { turns: [], walls: [] };
+    if (nPins) st.pins = pins;
     let bad = false;
     for (const k of back.marks) {
       if (k.t === 'start') st.start = [k.f[1], k.f[2], k.d];
@@ -208,7 +238,7 @@ if (process.argv[2] === 'gen') {
 } else {
   const withCount = process.argv[2] === 'count';
   let bad = 0;
-  console.log('組 面  最短 best 状態 解ける形 当て率   惜しい 欲ばり 逆印 解d 印 全印必要 壁必須');
+  console.log('組 面  最短 best 状態 解ける形 当て率   惜しい 欲ばり 逆印 解d 印 全印必要 壁必須 釘');
   for (const [name, set] of Object.entries(CF.SETS)) {
     useSize(...CF.dims(set));
     set.stages.forEach((st, n) => {
@@ -220,7 +250,7 @@ if (process.argv[2] === 'gen') {
       if (a.d !== d) bad++;
       let extra = '';
       if (withCount) { const c = count(st, d); extra = ` 解の手順 ${c.seqs} 通り・解ける盤面 ${c.boards} 個`; }
-      console.log(`${name.padEnd(3)} ${String(n + 1).padStart(2)} ${String(d).padStart(4)} ${String(st.best).padStart(4)}${d === st.best ? '' : '!'} ${String(a.states).padStart(5)} ${String(a.W).padStart(6)} ${pct(a.guess).padStart(7)} ${String(a.near).padStart(6)} ${(a.greedy ? '解ける' : '解けない').padEnd(5)} ${String(a.rev).padStart(3)} ${String(a.U).padStart(4)} ${String(nm).padStart(2)} ${ok} ${wn}${extra}`);
+      console.log(`${name.padEnd(3)} ${String(n + 1).padStart(2)} ${String(d).padStart(4)} ${String(st.best).padStart(4)}${d === st.best ? '' : '!'} ${String(a.states).padStart(5)} ${String(a.W).padStart(6)} ${pct(a.guess).padStart(7)} ${String(a.near).padStart(6)} ${(a.greedy ? '解ける' : '解けない').padEnd(5)} ${String(a.rev).padStart(3)} ${String(a.U).padStart(4)} ${String(nm).padStart(2)} ${ok} ${wn} ${(st.pins || []).map((_, k) => pinKind(st, d, k)).join('') || '・'}${extra}`);
     });
   }
   if (bad) process.exitCode = 1;

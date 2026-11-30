@@ -20,13 +20,18 @@
   const hAt = (h, i, j, out) => (i < 0 || j < 0 || i >= A || j >= B ? out : h[i * B + j]);
   const same = (f, g) => f[0] === g[0] && f[1] === g[1] && f[2] === g[2] && f[3] === g[3];
 
+  // 釘の刺さった列（h と同じ添字 i*B+j の集合）。init(st) が st.pins から決める。釘の列は高さを変えられない
+  let pinned = new Set();
+  const setPins = (list) => { pinned = new Set((list || []).map(([i, j]) => i * B + j)); };
+  const isPinned = (i, j) => pinned.has(i * B + j);
+
   function canRemove(h, i, j) {
     const v = h[i * B + j];
-    return v > 0 && v > hAt(h, i + 1, j, 0) && v > hAt(h, i, j + 1, 0);
+    return !isPinned(i, j) && v > 0 && v > hAt(h, i + 1, j, 0) && v > hAt(h, i, j + 1, 0);
   }
   function canPlace(h, i, j) {
     const v = h[i * B + j];
-    return v < C && v < hAt(h, i - 1, j, C) && v < hAt(h, i, j - 1, C);
+    return !isPinned(i, j) && v < C && v < hAt(h, i - 1, j, C) && v < hAt(h, i, j - 1, C);
   }
 
   // 裏返せる角の一覧
@@ -102,6 +107,7 @@
 
   // ステージの初期状態。h0（A*B の高さ。省略すると全部 C の立方体）から始まる。
   // 印の位置は h0 の形のときの位置で書く（上面の印は高さ h0[i][j] の面、ピンク・水色は plane の面）。
+  // pins [[i,j]] は釘の列。
   // start [i,j,向き]、goal [i,j]、turns [[i,j,向き]]、
   // walls [['p'|'c', 列, 段, 'up'|'down', 平面]]（p は j 列、c は i 列。平面は p なら i=平面、c なら j=平面。
   //   省略すると立方体の手前の面 p=A / q=B）
@@ -117,6 +123,7 @@
   function init(st) {
     const h = st.h0 ? st.h0.slice() : new Array(A * B).fill(C);
     if (st.h0) checkH0(h);
+    setPins(st.pins);
     const top = (i, j) => [0, i, j, h[i * B + j]];
     const marks = [
       { t: 'start', f: top(st.start[0], st.start[1]), d: st.start[2] },
@@ -163,9 +170,17 @@
       { h0: [4,4,4,4,3,2,4,3,1], start: [1,1,1], goal: [0,0], turns: [[1,2,0],[0,2,3]], walls: [['p',2,2,'down',2],['c',0,3,'down',3],['c',0,4,'up',3]], best: 8 },
       { h0: [4,4,4,4,4,4,4,4,3], start: [1,1,0], goal: [0,0], turns: [[2,1,1],[2,2,0],[0,2,1]], walls: [['p',2,3,'up',3],['c',0,4,'up',3]], best: 9 },
     ] },
+    // 釘（pins）の列は高さを変えられない。始めの形は h0
+    '釘': { n: 3, stages: [
+      { h0: [3,3,3,3,3,1,3,3,0], pins: [[1,1]], start: [1,1,2], goal: [2,1], turns: [[0,1,3],[0,0,0],[2,0,3]], walls: [['p',0,3,'up',3]], best: 2 },
+      { h0: [3,3,2,3,3,2,3,2,2], pins: [[2,0]], start: [0,1,1], goal: [2,0], turns: [[0,2,2],[2,2,3]], walls: [['p',2,3,'down',0],['c',2,3,'down',1]], best: 3 },
+      { h0: [3,3,1,3,3,0,3,3,0], pins: [[2,1]], start: [0,2,2], goal: [2,1], turns: [[2,2,3]], walls: [['c',2,3,'up',2]], best: 5 },
+      { h0: [3,3,3,3,3,3,0,0,0], pins: [[1,2]], start: [1,2,0], goal: [0,2], turns: [[2,2,3],[2,0,0],[1,0,1],[1,1,2],[0,1,1]], walls: [['p',2,3,'down',2],['c',2,3,'down',0]], best: 7 },
+      { h0: [3,3,3,3,1,0,3,1,0], pins: [[0,2]], start: [0,1,1], goal: [0,0], turns: [[0,2,0],[2,2,3],[2,0,2]], walls: [['p',2,3,'down',1],['c',2,3,'down',1]], best: 8 },
+    ] },
   };
 
-  const api = { A, B, C, setSize, dims, SETS, DI, DJ, moves, apply, inverse, key, walk, wallFace, flipFaces, init, canRemove, canPlace, same };
+  const api = { A, B, C, setSize, dims, SETS, DI, DJ, moves, apply, inverse, key, walk, wallFace, flipFaces, init, canRemove, canPlace, same, isPinned, setPins };
   if (typeof module !== 'undefined') module.exports = api;
   else root.CF = api;
 })(typeof self !== 'undefined' ? self : this);

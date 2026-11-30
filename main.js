@@ -39,6 +39,7 @@ let setName = '3';
 let stageNo = 0;
 let st, h, marks, history, mode;  // mode: edit / walking / failed / cleared。marks は印（logic.js 冒頭）
 let anim = null;              // 裏返し { m, t0, prev（裏返す前の印）, moved（動いた印の番号） }
+let shake = 0;                // 押せない合図の揺れの始まり（時刻）
 let walker = null;            // 歩き { path, ok, t0 }
 let view = { s: 40, ox: 0, oy: 0 };
 
@@ -135,6 +136,18 @@ function drawMark(k) {
   }
 }
 
+// 釘の頭（上面の真ん中の金属の丸）
+function drawPin(i, j, v) {
+  const x = X(i + 0.5, j + 0.5), y = Y(i + 0.5, j + 0.5, v), s = view.s;
+  ctx.fillStyle = 'rgba(0,0,0,.35)';
+  ctx.beginPath(); ctx.ellipse(x + s * 0.03, y + s * 0.03, s * 0.2, s * 0.1, 0, 0, 7); ctx.fill();
+  ctx.lineWidth = Math.max(1, s * 0.035); ctx.strokeStyle = COL.line;
+  ctx.fillStyle = '#8c8c98';
+  ctx.beginPath(); ctx.ellipse(x, y, s * 0.17, s * 0.085, 0, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#d4d4dc';
+  ctx.beginPath(); ctx.ellipse(x - s * 0.04, y - s * 0.02, s * 0.07, s * 0.035, 0, 0, 7); ctx.fill();
+}
+
 // その印を描くマス（奥の壁は null）。手前のマスが上から描かれても隠れないよう、マスの描画の直後に描く
 function ownerOf(k) {
   const [ty, a, b] = k.f;
@@ -201,6 +214,9 @@ function draw() {
   if (!st) return;
   ctx.fillStyle = COL.bg;
   ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.save();
+  const sh = shake ? (performance.now() - shake) / SHAKE : 1;
+  if (sh < 1) ctx.translate(Math.sin(sh * Math.PI * 6) * (1 - sh) * view.s * 0.12, 0);
   // 奥の 2 枚の壁
   for (let z = 0; z < C; z++) {
     for (let a = 0; a < B; a++) face3([[0, a, z], [0, a + 1, z], [0, a + 1, z + 1], [0, a, z + 1]], COL.pink);
@@ -219,6 +235,7 @@ function draw() {
       }
       face3([[i, j, v], [i + 1, j, v], [i + 1, j + 1, v], [i, j + 1, v]], COL.top);
       drawMarksAt([i, j]);
+      if (CF.isPinned(i, j)) drawPin(i, j, v);
       if (!pose.fall && pose.owner[0] === i && pose.owner[1] === j && !(anim && !walker && anim.moved.has(startIdx()))) {
         drawChar(X(pose.i + 0.5, pose.j + 0.5), Y(pose.i + 0.5, pose.j + 0.5, pose.z), pose.d);
       }
@@ -233,6 +250,7 @@ function draw() {
     ctx.restore();
   }
   if (anim) drawFlip();
+  ctx.restore();
   if (mode === 'failed' && walker && walker.out) {
     ctx.fillStyle = '#fff';
     ctx.font = `bold ${Math.round(cv.width / 9)}px sans-serif`;
@@ -274,6 +292,7 @@ function drawFlip() {
 const FLIP = 250;
 const STEP = 300;
 const FALL = 600;
+const SHAKE = 300;
 
 function tick() {
   draw();
@@ -286,7 +305,7 @@ function tick() {
       return;
     }
   }
-  if (anim || (walker && mode === 'walking')) requestAnimationFrame(tick);
+  if (anim || (walker && mode === 'walking') || performance.now() - shake < SHAKE) requestAnimationFrame(tick);
 }
 
 function flip(m, record) {
@@ -313,7 +332,15 @@ cv.addEventListener('pointerdown', (e) => {
     const dd = Math.hypot(X(P[0], P[1]) - tx, Y(P[0], P[1], P[2]) - ty);
     if (dd < bd) { bd = dd; best = m; }
   }
-  if (best) flip(best, true);
+  if (best) return flip(best, true);
+  // 押せない六角形（釘の列など）は盤を揺らす
+  for (let i = 0; i < A; i++) for (let j = 0; j < B; j++) {
+    if (!CF.isPinned(i, j)) continue;
+    const v = h[i * B + j];
+    for (const P of [[i + 1, j + 1, v], [i, j, v]]) {
+      if (Math.hypot(X(P[0], P[1]) - tx, Y(P[0], P[1], P[2]) - ty) < 0.8 * view.s) { shake = performance.now(); requestAnimationFrame(tick); return; }
+    }
+  }
 });
 
 // 失敗のあとは、キャラをスタートに戻す
