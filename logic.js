@@ -9,6 +9,7 @@
 //   [2, q, i, k]      水色。j=q の平面にある、i 列・段 k の面（q=0 は奥の壁）
 // ひし形はいつも全部見えている。裏返しでは六角形の 3 枚が中心について点対称へ移る。
 // 印（mark）は {t, f, d}。t: start / goal / turn（黄）、wall（ピンク・水色）。
+//   spring（ばね）は黄のひし形に付く向きつきの印。乗ると向きへ曲がり、隣をとばして 2 マス先へ着地する（高さの差は問わない）。
 //   star（星）は黄・ピンク・水色のどのひし形にも付き、向きはない（d=0）。通ると取れて、全部取るまでゴールは通り過ぎる。
 //   向き d: 黄は 0..3（i+ j+ i- j-）、wall は 1=上 / -1=下。回ると 180 度ひっくり返る。
 (function (root) {
@@ -89,26 +90,31 @@
     marks.forEach((k, x) => { if (k.t === 'star') stars.push(x); });
     const left = new Set(stars);
     const take = (test) => { const got = []; for (const x of left) if (test(marks[x].f)) got.push(x); got.forEach((x) => left.delete(x)); return got; };
-    let i = sm.f[1], j = sm.f[2], d = sm.d;
+    let i = sm.f[1], j = sm.f[2], d = sm.d, jump = false;
     const path = [{ i, j, d, got: take((f) => f[0] === 0 && f[1] === i && f[2] === j) }];
     const seen = new Set();
     for (;;) {
-      const ni = i + DI[d], nj = j + DJ[d];
+      const step = jump ? 2 : 1;
+      const ni = i + DI[d] * step, nj = j + DJ[d] * step;
       if (ni < 0 || nj < 0 || ni >= A || nj >= B) return { path, ok: false, why: 'out' };
-      const df = h[ni * B + nj] - h[i * B + j];
       let wf = null;
-      if (df) {
-        const f = Math.abs(df) === 1 && wallFace(h, i, j, d, df);
-        if (!f || !marks.some((k) => k.t === 'wall' && k.d === df && same(k.f, f))) return { path, ok: false };
-        wf = f;
+      if (!jump) {
+        const df = h[ni * B + nj] - h[i * B + j];
+        if (df) {
+          const f = Math.abs(df) === 1 && wallFace(h, i, j, d, df);
+          if (!f || !marks.some((k) => k.t === 'wall' && k.d === df && same(k.f, f))) return { path, ok: false };
+          wf = f;
+        }
       }
       i = ni; j = nj;
       const got = take((f) => (f[0] === 0 ? f[1] === i && f[2] === j : !!wf && same(f, wf)));
-      const t = marks.find((k) => k.t === 'turn' && k.f[1] === i && k.f[2] === j);
+      const t = marks.find((k) => (k.t === 'turn' || k.t === 'spring') && k.f[1] === i && k.f[2] === j);
       if (t) d = t.d;
-      path.push({ i, j, d, got });
+      const landed = jump;
+      jump = !!t && t.t === 'spring';
+      path.push({ i, j, d, got, jump: landed, spring: jump });
       if (i === gm.f[1] && j === gm.f[2] && !left.size) return { path, ok: true };
-      const q = ((i * B + j) * 4 + d) * 64 + (stars.length - left.size);
+      const q = (((i * B + j) * 4 + d) * 2 + (jump ? 1 : 0)) * 64 + (stars.length - left.size);
       if (seen.has(q)) return { path, ok: false };
       seen.add(q);
     }
@@ -117,7 +123,7 @@
   // ステージの初期状態。h0（A*B の高さ。省略すると全部 C の立方体）から始まる。
   // 印の位置は h0 の形のときの位置で書く（上面の印は高さ h0[i][j] の面、ピンク・水色は plane の面）。
   // pins [[i,j]] は釘の列。
-  // start [i,j,向き]、goal [i,j]、turns [[i,j,向き]]、
+  // start [i,j,向き]、goal [i,j]、turns [[i,j,向き]]、springs [[i,j,向き]]（ばね。turns と同じ書き方）、
   // stars [[i,j] か ['p'|'c', 列, 段, 平面]]（上面の星か壁の星。平面は walls と同じ）、
   // walls [['p'|'c', 列, 段, 'up'|'down', 平面]]（p は j 列、c は i 列。平面は p なら i=平面、c なら j=平面。
   //   省略すると立方体の手前の面 p=A / q=B）
@@ -139,6 +145,7 @@
       { t: 'start', f: top(st.start[0], st.start[1]), d: st.start[2] },
       { t: 'goal', f: top(st.goal[0], st.goal[1]), d: 0 },
       ...(st.turns || []).map(([i, j, d]) => ({ t: 'turn', f: top(i, j), d })),
+      ...(st.springs || []).map(([i, j, d]) => ({ t: 'spring', f: top(i, j), d })),
       ...(st.walls || []).map(([c, a, k, u, pl]) => ({ t: 'wall', f: [c === 'p' ? 1 : 2, pl == null ? (c === 'p' ? A : B) : pl, a, k], d: u === 'up' ? 1 : -1 })),
       ...(st.stars || []).map((x) => ({ t: 'star', f: typeof x[0] === 'string' ? [x[0] === 'p' ? 1 : 2, x[3] == null ? (x[0] === 'p' ? A : B) : x[3], x[1], x[2]] : top(x[0], x[1]), d: 0 })),
     ];
@@ -196,6 +203,14 @@
       { h0: [3,3,2,2,2,1,2,1,1], start: [1,2,2], goal: [0,2], turns: [[2,2,1],[2,0,0],[0,0,1]], walls: [['c',2,3,'down',0]], stars: [[0,0]], best: 6 },
       { h0: [3,3,2,3,2,2,3,2,2], start: [2,1,3], goal: [2,0], turns: [[2,2,0],[0,2,3],[0,0,2]], walls: [['p',2,2,'up',3]], stars: [[1,0]], best: 7 },
       { h0: [3,3,3,3,2,2,2,2,1], start: [1,2,0], goal: [0,0], turns: [[2,2,1],[2,0,2]], walls: [['c',2,1,'down',3],['c',2,2,'down',2]], stars: [['c',2,1,3]], best: 8 },
+    ] },
+    // ばね（springs）は 1 マスとばして 2 マス先へ。高さの差は問わない。springs は turns と同じ書き方
+    'ばね': { n: 3, stages: [
+      { springs: [[2,2,1]], start: [1,2,2], goal: [2,0], best: 2 },
+      { turns: [[1,0,0],[2,0,1]], walls: [['c',1,3,'up'],['c',2,3,'down']], springs: [[1,2,1]], start: [1,1,1], goal: [2,2], best: 3 },
+      { h0: [3,3,1,3,3,0,2,0,0], turns: [[1,2,2],[2,2,1]], springs: [[1,0,1]], start: [1,1,3], goal: [2,0], best: 4 },
+      { h0: [3,3,3,3,3,2,1,0,0], turns: [[0,1,2],[1,1,1]], springs: [[2,1,0]], start: [2,2,1], goal: [1,0], best: 6 },
+      { turns: [[2,0,0]], springs: [[2,2,3]], start: [0,2,0], goal: [1,0], best: 10 },
     ] },
   };
 

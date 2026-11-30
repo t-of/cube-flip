@@ -33,7 +33,7 @@ function solveState(s0, maxD) {
 const solve = (st, maxD = 16) => solveState(CF.init(st), maxD);
 
 // 印を 1 つ抜いた st（start・goal は抜かない）
-const parts = (st) => [...(st.turns || []).map((x) => ['turns', x]), ...(st.walls || []).map((x) => ['walls', x])];
+const parts = (st) => [...(st.turns || []).map((x) => ['turns', x]), ...(st.springs || []).map((x) => ['springs', x]), ...(st.walls || []).map((x) => ['walls', x])];
 const without = (st, k) => { const [key, a] = parts(st)[k]; return { ...st, [key]: st[key].filter((x) => x !== a) }; };
 // 抜くと最短が増えるか解けなくなる（best 手以内で解けない）
 // 釘 1 本を抜いたとき、best 手以内で解ける形の集まりが変わるか（最短が縮む場合も含む）。S=最短が縮む、O=最短は同じで別の解が増える、-=変わらない
@@ -168,6 +168,8 @@ if (process.argv[2] === 'gen') {
   const minM = Number(process.argv[7] || 0), maxM = Number(process.argv[8] || 5);
   const found = {};
   const nPins = Number(process.env.PINS || 0);
+  let nSprings = 0;
+  const wantSprings = Number(process.env.SPRINGS || 0), noWall = process.env.NOWALL === '1';
   const nStars = Number(process.env.STARS || 0), starWall = process.env.STARW === '1';
   for (let t = 0; t < tries && want.some((w) => !found[w]); t++) {
     const w = want[ri(want.length)];
@@ -197,6 +199,7 @@ if (process.argv[2] === 'gen') {
     let i = ri(A), j = ri(B), d = ri(4);
     const marks = [{ t: 'start', f: [0, i, j, H[i * B + j]], d }];
     const seenC = new Set([i + ',' + j]);
+    nSprings = 0;
     const cand = [];   // 星を置ける場所（歩いた道の途中のマスと壁）
     const len = 2 + ri(6);
     let ok = true;
@@ -206,6 +209,19 @@ if (process.argv[2] === 'gen') {
         return ni >= 0 && nj >= 0 && ni < A && nj < B && !seenC.has(ni + ',' + nj) && Math.abs(H[ni * B + nj] - H[i * B + j]) <= 1;
       });
       let e = d;
+      // ばね: 向き e へ 2 マス先（盤の中・まだ通っていない）へとばす
+      const jd = n > 0 && nSprings < wantSprings && rnd() < 0.5 ? [0, 1, 2, 3].filter((x) => {
+        const ni = i + 2 * CF.DI[x], nj = j + 2 * CF.DJ[x];
+        return ni >= 0 && nj >= 0 && ni < A && nj < B && !seenC.has(ni + ',' + nj) && (!process.env.JUMP2 || Math.abs(H[ni * B + nj] - H[i * B + j]) >= 2);
+      }) : [];
+      if (jd.length) {
+        e = jd[ri(jd.length)];
+        marks.push({ t: 'spring', f: [0, i, j, H[i * B + j]], d: e });
+        nSprings++; d = e;
+        i += 2 * CF.DI[d]; j += 2 * CF.DJ[d]; seenC.add(i + ',' + j);
+        cand.push({ f: [0, i, j, H[i * B + j]] });
+        continue;
+      }
       if (n === 0) { if (!dirs.includes(d)) { ok = false; break; } }
       else {
         if (!dirs.length) { ok = false; break; }
@@ -219,8 +235,9 @@ if (process.argv[2] === 'gen') {
       i += CF.DI[d]; j += CF.DJ[d]; seenC.add(i + ',' + j);
       cand.push(wf ? { wall: true, f: wf } : { f: [0, i, j, H[i * B + j]] });
     }
-    if (!ok || !marks.some((k) => k.t === 'wall') || marks.filter((k) => k.t !== 'star').length > maxM + 1 || marks.length < minM + 1) continue;
-    if (marks.some((k) => k.t === 'turn' && k.f[1] === i && k.f[2] === j)) continue;
+    if (nSprings < wantSprings) continue;
+    if (!ok || (!noWall && !marks.some((k) => k.t === 'wall')) || marks.filter((k) => k.t !== 'star').length > maxM + 1 || marks.length < minM + 1) continue;
+    if (marks.some((k) => (k.t === 'turn' || k.t === 'spring') && k.f[1] === i && k.f[2] === j)) continue;
     cand.pop();   // 最後はゴールのマス（その手前の壁は残す）
     if (cand.length < nStars) continue;
     const pickS = [];
@@ -232,12 +249,14 @@ if (process.argv[2] === 'gen') {
     let back = { h: H, marks };
     for (let n = seq.length - 1; n >= 0; n--) back = CF.apply(back, CF.inverse(seq[n]));
     const st = rand ? { h0: H0, turns: [], walls: [] } : { turns: [], walls: [] };
+    if (wantSprings) st.springs = [];
     if (nPins) st.pins = pins;
     let bad = false;
     for (const k of back.marks) {
       if (k.t === 'start') st.start = [k.f[1], k.f[2], k.d];
       else if (k.t === 'goal') st.goal = [k.f[1], k.f[2]];
       else if (k.t === 'turn') st.turns.push([k.f[1], k.f[2], k.d]);
+      else if (k.t === 'spring') st.springs.push([k.f[1], k.f[2], k.d]);
       else if (k.t === 'star') { if (!rand && k.f[0] && k.f[1] !== (k.f[0] === 1 ? A : B)) bad = true; (st.stars = st.stars || []).push(k.f[0] ? [k.f[0] === 1 ? 'p' : 'c', k.f[2], k.f[3], ...(rand ? [k.f[1]] : [])] : [k.f[1], k.f[2]]); }
       else if (!rand && k.f[1] !== (k.f[0] === 1 ? A : B)) bad = true;
       else st.walls.push([k.f[0] === 1 ? 'p' : 'c', k.f[2], k.f[3], k.d === 1 ? 'up' : 'down', ...(rand ? [k.f[1]] : [])]);
@@ -246,9 +265,9 @@ if (process.argv[2] === 'gen') {
     const m = solve(st, w);
     if (process.env.DBG) console.log(w, m, JSON.stringify(st));
     if (m !== w) continue;
-    const cnt = (x) => x.turns.length + x.walls.length;
+    const cnt = (x) => x.turns.length + x.walls.length + (x.springs || []).length;
     if (found[w] && cnt(found[w]) <= cnt(st)) continue;
-    if (!allNeeded(st, m) || !wallsNeeded(st, m)) continue;
+    if (!allNeeded(st, m) || (!noWall && !wallsNeeded(st, m))) continue;
     if (uniq && analyze(st).U !== 1) continue;
     found[w] = st;
     console.log(w, JSON.stringify(st));
@@ -263,7 +282,7 @@ if (process.argv[2] === 'gen') {
       const d = solve(st);
       const ok = d > 0 && allNeeded(st, d), wn = wallsNeeded(st, d);
       if (d !== st.best) bad++;
-      const nm = (st.turns || []).length + (st.walls || []).length;
+      const nm = (st.turns || []).length + (st.walls || []).length + (st.springs || []).length;
       const a = analyze(st);
       if (a.d !== d) bad++;
       let extra = '';

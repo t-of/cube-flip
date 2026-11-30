@@ -110,6 +110,8 @@ const face3 = (pts, fill) => poly(pts.map(([i, j, z]) => [X(i, j), Y(i, j, z)]),
 
 // 印をひし形に描く。位置は face（logic.js 冒頭）だけで決まる（高さ h は要らない）
 const DARK = '#0d0d16';
+// ばね: 「＞＞」の 2 つ目は 0.26 ずらして描く
+const CHEVRON = [[-0.28, -0.26], [-0.14, -0.26], [0.06, 0], [-0.14, 0.26], [-0.28, 0.26], [-0.08, 0]];
 const ARROW = [[-0.3, -0.1], [0.05, -0.1], [0.05, -0.24], [0.36, 0], [0.05, 0.24], [0.05, 0.1], [-0.3, 0.1]];
 
 // 上面の上の図形（a: 前向き, b: 横向きの座標）
@@ -124,7 +126,7 @@ function gotStars() {
   const got = new Map();
   if (!walker) return got;
   const el = (performance.now() - walker.t0) / STEP;
-  walker.path.forEach((p, n) => { if (n <= el) p.got.forEach((x) => got.set(x, n)); });
+  walker.path.forEach((p, n) => { if (walker.T[n] <= el) p.got.forEach((x) => got.set(x, walker.T[n])); });
   return got;
 }
 const STAR = (() => { const q = []; for (let n = 0; n < 10; n++) { const r = n % 2 ? 0.13 : 0.3, t = n / 10 * Math.PI * 2 - Math.PI / 2; q.push([Math.cos(t) * r, Math.sin(t) * r]); } return q; })();
@@ -156,6 +158,9 @@ function drawMark(k, open) {
     onTop(a, b, c, 0, ring(0.34), '#fff');
     onTop(a, b, c, 0, ring(0.2), COL.top);
     onTop(a, b, c, 0, ring(0.1), DARK);
+  } else if (ty === 0 && k.t === 'spring') {
+    onTop(a, b, c, k.d, CHEVRON, DARK);
+    onTop(a, b, c, k.d, CHEVRON.map(([x, y]) => [x + 0.26, y]), DARK);
   } else if (ty === 0) {
     onTop(a, b, c, k.d, ARROW, DARK);
   } else {
@@ -229,19 +234,24 @@ function charPose() {
   }
   const p = walker.path;
   const el = (performance.now() - walker.t0) / STEP;
-  if (walker.out && el > p.length - 1) {
-    // 盤の外へ 1 歩はみ出し、そのあと落ちる
-    const a = p[p.length - 1], o = Math.min(el - (p.length - 1), 1);
-    const q = Math.max((el - p.length) * STEP / FALL, 0);
-    return { z: h[a.i * B + a.j], i: a.i + DI[a.d] * o, j: a.j + DJ[a.d] * o, d: a.d, owner: [a.i, a.j], fall: q };
+  const T = walker.T, last = p.length - 1;
+  if (walker.out && el > T[last]) {
+    // 盤の外へ 1 歩（ばねなら 2 歩）はみ出し、そのあと落ちる。ばねからは弧を描く
+    const a = p[last], sp = a.spring, o = Math.min(el - T[last], 1) * (sp ? 2 : 1);
+    const q = Math.max((el - T[last] - 1) * STEP / FALL, 0);
+    const lift = sp ? Math.sin(Math.min(el - T[last], 1) * Math.PI) * 1.2 : 0;
+    return { z: h[a.i * B + a.j] + lift, i: a.i + DI[a.d] * o, j: a.j + DJ[a.d] * o, d: a.d, owner: [a.i, a.j], fall: q };
   }
-  const t = Math.min(el, p.length - 1);
-  const k = Math.min(Math.floor(t), p.length - 1);
-  const a = p[k], b = p[Math.min(k + 1, p.length - 1)];
-  const f = k === p.length - 1 ? 0 : t - k;
+  const t = Math.min(el, T[last]);
+  let k = 0;
+  while (k < last && T[k + 1] <= t) k++;
+  const a = p[k], b = p[Math.min(k + 1, last)];
+  const f = k === last ? 0 : (t - T[k]) / (T[k + 1] - T[k]);
   const d = a.d;
   const za = h[a.i * B + a.j], zb = h[b.i * B + b.j];
-  return { z: za + (zb - za) * f, i: a.i + (b.i - a.i) * f, j: a.j + (b.j - a.j) * f, d, owner: DI[d] + DJ[d] > 0 && f > 0 ? [b.i, b.j] : [a.i, a.j] };
+  // とんでいるあいだは放物線（高い方の端から 1.2 段ぶん上へ）
+  const lift = k < last && b.jump ? 4 * f * (1 - f) * 1.2 : 0;
+  return { z: za + (zb - za) * f + lift, i: a.i + (b.i - a.i) * f, j: a.j + (b.j - a.j) * f, d, owner: DI[d] + DJ[d] > 0 && f > 0 ? [b.i, b.j] : [a.i, a.j] };
 }
 
 function draw() {
@@ -332,7 +342,7 @@ function tick() {
   draw();
   if (anim && performance.now() - anim.t0 >= FLIP) { anim = null; ui(); draw(); }
   if (walker) {
-    const n = walker.path.length - 1;
+    const n = walker.T[walker.path.length - 1];
     if (performance.now() - walker.t0 >= n * STEP + (walker.ok ? 0 : walker.out ? STEP + FALL : 150)) {
       mode = walker.ok ? 'cleared' : 'failed';
       ui(); draw();
@@ -385,7 +395,10 @@ $('go').addEventListener('click', () => {
   if (mode === 'cleared') return loadStage(stageNo + 1 < stages().length ? stageNo + 1 : 0);
   if (mode !== 'edit' || anim) return;
   const w = CF.walk({ h, marks });
-  walker = { path: w.path, ok: w.ok, out: w.why === 'out', t0: performance.now() };
+  // T[n] は n 番目の着地の時刻（STEP 単位）。とぶ区間は 4/3 STEP（0.4 秒）
+  const T = [0];
+  w.path.forEach((p, n) => { if (n) T.push(T[n - 1] + (p.jump ? 4 / 3 : 1)); });
+  walker = { path: w.path, ok: w.ok, out: w.why === 'out', t0: performance.now(), T };
   mode = 'walking';
   ui();
   requestAnimationFrame(tick);
