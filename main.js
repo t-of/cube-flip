@@ -93,7 +93,7 @@ function ui() {
 function resize() {
   const board = $('board');
   // 実験は箱が大きいので、幅いっぱいに描ける高さまで盤を伸ばす（上限あり。足りなければ画面がスクロールする）
-  board.style.minHeight = setName === LAB ? `${Math.round(Math.max(280, Math.min(board.clientWidth / ((A + B) * K + 0.6) * ((A + B) / 2 + C + 0.6), 520)))}px` : '';
+  board.style.minHeight = (setName === LAB || A * B >= 16) ? `${Math.round(Math.max(280, Math.min(board.clientWidth / ((A + B) * K + 0.6) * ((A + B) / 2 + C + 0.6), 520)))}px` : '';
   const r = board.getBoundingClientRect();
   const d = window.devicePixelRatio || 1;
   cv.width = Math.round(r.width * d);
