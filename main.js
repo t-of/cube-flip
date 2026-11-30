@@ -114,6 +114,22 @@ const DARK = '#0d0d16';
 const CHEVRON = [[-0.28, -0.26], [-0.14, -0.26], [0.06, 0], [-0.14, 0.26], [-0.28, 0.26], [-0.08, 0]];
 const ARROW = [[-0.3, -0.1], [0.05, -0.1], [0.05, -0.24], [0.36, 0], [0.05, 0.24], [0.05, 0.1], [-0.3, 0.1]];
 
+// 右左: 向きを持たない回転の矢印。2 本の弧は 180 度回しても同じ形（回しても右は右・左は左）。
+// 面の座標 (a, b) は画面では a→b が反時計回り（左）なので、右（r=1）は角度を減らす向きに描く
+function rturnShape(r) {
+  const sg = r === 1 ? -1 : 1, R0 = 0.27, W = 0.05, out = [];
+  for (const base of [0, Math.PI]) {
+    const t0 = base - sg * 0.75, t1 = base + sg * 0.75, P = (t, q) => [Math.cos(t) * q, Math.sin(t) * q];
+    const arc = [], N = 8;
+    for (let n = 0; n <= N; n++) arc.push(P(t0 + (t1 - t0) * n / N, R0 + W));
+    for (let n = N; n >= 0; n--) arc.push(P(t0 + (t1 - t0) * n / N, R0 - W));
+    out.push(arc);
+    out.push([P(t1, R0 + 0.14), P(t1 + sg * 0.55, R0), P(t1, R0 - 0.14)]);
+  }
+  return out;
+}
+const RTURN = { 1: rturnShape(1), '-1': rturnShape(-1) };
+
 // 上面の上の図形（a: 前向き, b: 横向きの座標）
 function onTop(i, j, z, d, pts, fill) {
   const fi = DI[d], fj = DJ[d], si = -fj, sj = fi;
@@ -158,6 +174,8 @@ function drawMark(k, open) {
     onTop(a, b, c, 0, ring(0.34), '#fff');
     onTop(a, b, c, 0, ring(0.2), COL.top);
     onTop(a, b, c, 0, ring(0.1), DARK);
+  } else if (ty === 0 && k.t === 'rturn') {
+    RTURN[k.d].forEach((pts) => onTop(a, b, c, 0, pts, DARK));
   } else if (ty === 0 && k.t === 'spring') {
     onTop(a, b, c, k.d, CHEVRON, DARK);
     onTop(a, b, c, k.d, CHEVRON.map(([x, y]) => [x + 0.26, y]), DARK);

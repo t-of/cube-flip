@@ -10,6 +10,8 @@
 // ひし形はいつも全部見えている。裏返しでは六角形の 3 枚が中心について点対称へ移る。
 // 印（mark）は {t, f, d}。t: start / goal / turn（黄）、wall（ピンク・水色）。
 //   spring（ばね）は黄のひし形に付く向きつきの印。乗ると向きへ曲がり、隣をとばして 2 マス先へ着地する（高さの差は問わない）。
+//   rturn（右左）は黄のひし形に付く、向きの変わらない印。d=1 は右・-1 は左に、今の進む向きから 90 度曲がる。回っても d は変わらない。
+//   （右＝向き番号を 1 減らす。画面で d が 1 増えると反時計回りなので、右は時計回り）
 //   star（星）は黄・ピンク・水色のどのひし形にも付き、向きはない（d=0）。通ると取れて、全部取るまでゴールは通り過ぎる。
 //   向き d: 黄は 0..3（i+ j+ i- j-）、wall は 1=上 / -1=下。回ると 180 度ひっくり返る。
 (function (root) {
@@ -56,7 +58,7 @@
     }
     return { from: [[0, i, j, v], [1, i, j, v + 1], [2, j, i, v + 1]], to: [[0, i, j, v + 1], [1, i + 1, j, v + 1], [2, j + 1, i, v + 1]] };
   }
-  const turned = (k) => (k.t === 'goal' || k.t === 'star' ? 0 : k.t === 'wall' ? -k.d : (k.d + 2) & 3);
+  const turned = (k) => (k.t === 'goal' || k.t === 'star' || k.t === 'rturn' ? k.d : k.t === 'wall' ? -k.d : (k.d + 2) & 3);
 
   // s = { h, marks }。裏返したあとの s（もとは変えない）
   function apply(s, m) {
@@ -108,8 +110,8 @@
       }
       i = ni; j = nj;
       const got = take((f) => (f[0] === 0 ? f[1] === i && f[2] === j : !!wf && same(f, wf)));
-      const t = marks.find((k) => (k.t === 'turn' || k.t === 'spring') && k.f[1] === i && k.f[2] === j);
-      if (t) d = t.d;
+      const t = marks.find((k) => (k.t === 'turn' || k.t === 'spring' || k.t === 'rturn') && k.f[1] === i && k.f[2] === j);
+      if (t) d = t.t === 'rturn' ? (d + (t.d === 1 ? 3 : 1)) & 3 : t.d;
       const landed = jump;
       jump = !!t && t.t === 'spring';
       path.push({ i, j, d, got, jump: landed, spring: jump });
@@ -123,7 +125,7 @@
   // ステージの初期状態。h0（A*B の高さ。省略すると全部 C の立方体）から始まる。
   // 印の位置は h0 の形のときの位置で書く（上面の印は高さ h0[i][j] の面、ピンク・水色は plane の面）。
   // pins [[i,j]] は釘の列。
-  // start [i,j,向き]、goal [i,j]、turns [[i,j,向き]]、springs [[i,j,向き]]（ばね。turns と同じ書き方）、
+  // start [i,j,向き]、goal [i,j]、turns [[i,j,向き]]、springs [[i,j,向き]]（ばね。turns と同じ書き方）、rturns [[i,j,'R'|'L']]（右に曲がる・左に曲がる）、
   // stars [[i,j] か ['p'|'c', 列, 段, 平面]]（上面の星か壁の星。平面は walls と同じ）、
   // walls [['p'|'c', 列, 段, 'up'|'down', 平面]]（p は j 列、c は i 列。平面は p なら i=平面、c なら j=平面。
   //   省略すると立方体の手前の面 p=A / q=B）
@@ -146,6 +148,7 @@
       { t: 'goal', f: top(st.goal[0], st.goal[1]), d: 0 },
       ...(st.turns || []).map(([i, j, d]) => ({ t: 'turn', f: top(i, j), d })),
       ...(st.springs || []).map(([i, j, d]) => ({ t: 'spring', f: top(i, j), d })),
+      ...(st.rturns || []).map(([i, j, r]) => ({ t: 'rturn', f: top(i, j), d: r === 'R' ? 1 : -1 })),
       ...(st.walls || []).map(([c, a, k, u, pl]) => ({ t: 'wall', f: [c === 'p' ? 1 : 2, pl == null ? (c === 'p' ? A : B) : pl, a, k], d: u === 'up' ? 1 : -1 })),
       ...(st.stars || []).map((x) => ({ t: 'star', f: typeof x[0] === 'string' ? [x[0] === 'p' ? 1 : 2, x[3] == null ? (x[0] === 'p' ? A : B) : x[3], x[1], x[2]] : top(x[0], x[1]), d: 0 })),
     ];
@@ -211,6 +214,14 @@
       { h0: [3,3,1,3,3,0,2,0,0], turns: [[1,2,2],[2,2,1]], springs: [[1,0,1]], start: [1,1,3], goal: [2,0], best: 4 },
       { h0: [3,3,3,3,3,2,1,0,0], turns: [[0,1,2],[1,1,1]], springs: [[2,1,0]], start: [2,2,1], goal: [1,0], best: 6 },
       { turns: [[2,0,0]], springs: [[2,2,3]], start: [0,2,0], goal: [1,0], best: 10 },
+    ] },
+    // 右左（rturns）は向きが変わらず、今の進み方から右（'R'）か左（'L'）へ曲がる。turns と見分けるのが考えどころ
+    '右左': { n: 3, stages: [
+      { walls: [['c',2,3,'up']], rturns: [[2,0,'R']], start: [2,2,1], goal: [1,0], best: 2 },
+      { h0: [3,3,2,3,2,2,2,2,2], turns: [[2,2,0]], walls: [['c',2,2,'up',3],['p',2,2,'down',3]], rturns: [[0,2,'L']], start: [2,0,1], goal: [0,0], best: 4 },
+      { h0: [2,2,0,2,2,0,2,2,0], turns: [[0,2,2]], walls: [['c',0,2,'up',2]], rturns: [[2,2,'R']], start: [0,0,1], goal: [2,1], best: 6 },
+      { h0: [3,3,3,3,3,1,3,2,0], turns: [[0,1,2],[2,1,3]], walls: [['p',1,2,'up',3]], rturns: [[0,0,'R']], start: [1,0,0], goal: [2,2], best: 8 },
+      { h0: [3,3,3,3,3,2,3,2,2], turns: [[0,2,3],[0,0,2]], walls: [['c',2,2,'down',3],['c',0,2,'down',3]], rturns: [[2,2,'L']], start: [2,0,3], goal: [1,0], best: 10 },
     ] },
   };
 
