@@ -47,6 +47,9 @@ let view = { s: 40, ox: 0, oy: 0 };
 const px = (i, j) => (j - i) * K;
 const py = (i, j, z) => (i + j) / 2 - z;
 
+// 実験（setName が '実験'）の面は、作った面か記録から選んだ面 1 つだけの組
+CF.SETS['実験'] = { size: [3, 3, 3], stages: [] };
+const LAB = '実験';
 const stages = () => CF.SETS[setName].stages;
 
 function loadStage(n) {
@@ -66,24 +69,32 @@ function chooseSet(name) {
   CF.setSize(...CF.dims(CF.SETS[name]));
   A = CF.A; B = CF.B; C = CF.C;
   document.querySelectorAll('#sets button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === name)));
+  $('lab').hidden = $('labPlay').hidden = name !== LAB;
+  if (name !== LAB) labStop();
   st = null;
   resize();
+  if (name === LAB) labUi();
+  if (name === LAB && !stages().length) return labMake();
   loadStage(0);
 }
 document.querySelectorAll('#sets button').forEach((b) => b.addEventListener('click', () => chooseSet(b.dataset.set)));
 
 function ui() {
-  $('stageNo').textContent = `ステージ ${stageNo + 1}`;
+  $('stageNo').textContent = setName === LAB ? '実験' : `ステージ ${stageNo + 1}`;
   $('count').textContent = `手数 ${history.length} / 最短 ${st.best}`;
   const go = $('go');
-  go.textContent = mode === 'failed' ? 'やり直す' : mode === 'cleared' ? (stageNo + 1 < stages().length ? '次へ' : '最初から') : '出発';
+  go.textContent = mode === 'failed' ? 'やり直す' : mode === 'cleared' ? (setName === LAB || stageNo + 1 < stages().length ? '次へ' : '最初から') : '出発';
   go.disabled = mode === 'walking' || !!anim;
+  if (setName === LAB) labUi();
   $('undo').disabled = !history.length || mode === 'walking' || mode === 'cleared' || !!anim;
   $('reset').disabled = (!history.length && mode === 'edit') || mode === 'walking' || !!anim;
 }
 
 function resize() {
-  const r = $('board').getBoundingClientRect();
+  const board = $('board');
+  // 実験は箱が大きいので、幅いっぱいに描ける高さまで盤を伸ばす（上限あり。足りなければ画面がスクロールする）
+  board.style.minHeight = setName === LAB ? `${Math.round(Math.max(280, Math.min(board.clientWidth / ((A + B) * K + 0.6) * ((A + B) / 2 + C + 0.6), 520)))}px` : '';
+  const r = board.getBoundingClientRect();
   const d = window.devicePixelRatio || 1;
   cv.width = Math.round(r.width * d);
   cv.height = Math.round(r.height * d);
@@ -407,6 +418,7 @@ function tick() {
     const n = walker.T[walker.path.length - 1];
     if (performance.now() - walker.t0 >= n * STEP + (walker.ok ? 0 : walker.out ? STEP + FALL : 150)) {
       mode = walker.ok ? 'cleared' : 'failed';
+      if (walker.ok && setName === LAB) labCleared();
       ui(); draw();
       return;
     }
@@ -454,7 +466,7 @@ function backToEdit() { walker = null; mode = 'edit'; ui(); draw(); }
 
 $('go').addEventListener('click', () => {
   if (mode === 'failed') return backToEdit();
-  if (mode === 'cleared') return loadStage(stageNo + 1 < stages().length ? stageNo + 1 : 0);
+  if (mode === 'cleared') return setName === LAB ? labMake() : loadStage(stageNo + 1 < stages().length ? stageNo + 1 : 0);
   if (mode !== 'edit' || anim) return;
   const w = CF.walk({ h, marks });
   // T[n] は n 番目の着地の時刻（STEP 単位）。とぶ区間は 2 STEP（0.6 秒）
@@ -473,6 +485,131 @@ $('undo').addEventListener('click', () => {
 $('reset').addEventListener('click', () => {
   if (mode === 'walking' || anim) return;
   loadStage(stageNo);
+});
+
+
+// ---- 実験: 箱の大きさと仕掛けの数を決めて面を作り、難しさを付けて残す ----
+// 作る処理は gen-worker.js（gen.js の lab）。記録は localStorage 'cube-flip.lab'（配列。1 件 = 面のデータ・設定・指標・付けた段・解けたか・手数）
+const LAB_LIMIT = 30000;   // 探す時間の上限（ミリ秒）
+const LAB_NUMS = [['turns', '曲', 0, 8], ['walls', '壁', 0, 6], ['pins', '釘', 0, 3], ['stars', '★', 0, 3], ['springs', '≫', 0, 3], ['rturns', '↻', 0, 3], ['lo', '最短 下', 1, 16], ['hi', '最短 上', 1, 16]];
+const labCfg = Object.assign({ box: '3,3,3', start: 'rand', turns: 2, walls: 1, pins: 0, stars: 0, springs: 0, rturns: 0, lo: 3, hi: 6 }, load('labcfg', {}));
+let labRecs = load('lab', []);
+if (!Array.isArray(labRecs)) labRecs = [];
+let labCur = null;      // 遊んでいる面の記録 { id, box, cfg, st, metrics, level, solved, moves }。段を付けるまでは labRecs に入らない
+let labWorker = null, labTimer = 0;
+const boxName = (b) => b.join('×');
+
+LAB_NUMS.forEach(([k, name, lo, hi]) => {
+  const d = document.createElement('div');
+  d.className = 'num';
+  d.innerHTML = `<span>${name}</span><button aria-label="${name} 減らす">−</button><b></b><button aria-label="${name} 増やす">＋</button>`;
+  const [dec, inc] = d.querySelectorAll('button');
+  const set = (v) => {
+    labCfg[k] = Math.max(lo, Math.min(hi, v));
+    if (k === 'lo' && labCfg.hi < labCfg.lo) labCfg.hi = labCfg.lo;
+    if (k === 'hi' && labCfg.lo > labCfg.hi) labCfg.lo = labCfg.hi;
+    labCfgUi(); save('labcfg', labCfg);
+  };
+  dec.addEventListener('click', () => set(labCfg[k] - 1));
+  inc.addEventListener('click', () => set(labCfg[k] + 1));
+  $('labNums').appendChild(d);
+});
+function labCfgUi() {
+  $('labBox').value = labCfg.box; $('labStart').value = labCfg.start;
+  [...$('labNums').children].forEach((d, x) => { d.querySelector('b').textContent = labCfg[LAB_NUMS[x][0]]; });
+}
+$('labBox').addEventListener('change', () => { labCfg.box = $('labBox').value; save('labcfg', labCfg); });
+$('labStart').addEventListener('change', () => { labCfg.start = $('labStart').value; save('labcfg', labCfg); });
+labCfgUi();
+
+function labStop() {
+  if (labWorker) { labWorker.terminate(); labWorker = null; }
+  clearInterval(labTimer);
+  $('labMake').textContent = '作る';
+}
+// 「作る」。作っている最中に押すと止める
+function labMake() {
+  if (labWorker) { labStop(); $('labMsg').textContent = ''; return; }
+  if (mode === 'walking' || anim) return;
+  const cfg0 = { ...labCfg };
+  const cfg = { ...cfg0, box: cfg0.box.split(',').map(Number) };
+  $('labMake').textContent = '止める';
+  const t0 = Date.now();
+  const tick1 = () => { $('labMsg').textContent = `探しています ${Math.floor((Date.now() - t0) / 1000)}秒`; };
+  tick1(); labTimer = setInterval(tick1, 500);
+  try { labWorker = new Worker('./gen-worker.js'); } catch { labStop(); $('labMsg').textContent = '作れません'; return; }
+  labWorker.onerror = () => { labStop(); $('labMsg').textContent = '作れません'; };
+  labWorker.onmessage = (e) => {
+    const r = e.data;
+    labStop();
+    if (r.none) { $('labMsg').textContent = `見つからない（${r.tries}回）`; return; }
+    $('labMsg').textContent = `${((Date.now() - t0) / 1000).toFixed(1)}秒`;
+    $('labCfg').open = false;
+    labPlay({ id: Date.now(), box: cfg.box, cfg: cfg0, st: { ...r.st, best: r.best }, metrics: { best: r.best, ...r.metrics }, level: 0, solved: false, moves: null });
+  };
+  labWorker.postMessage({ cfg, seed: (Math.random() * 4294967296) >>> 0, limit: LAB_LIMIT });
+}
+$('labMake').addEventListener('click', labMake);
+
+// 面（記録の形）を遊ぶ画面に出す
+function labPlay(rec) {
+  labCur = rec;
+  const set = CF.SETS[LAB];
+  set.size = rec.box; set.stages = [rec.st];
+  CF.setSize(...rec.box);
+  A = CF.A; B = CF.B; C = CF.C;
+  setName = LAB;
+  $('lab').hidden = $('labPlay').hidden = false;
+  document.querySelectorAll('#sets button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === LAB)));
+  resize();
+  loadStage(0);
+}
+
+function labSave() { save('lab', labRecs); }
+function labUi() {
+  document.querySelectorAll('#rate button').forEach((b) => b.setAttribute('aria-pressed', String(!!labCur && Number(b.dataset.lv) === labCur.level)));
+  $('labCount').textContent = `記録 ${labRecs.length}件`;
+  $('labExport').disabled = $('labClear').disabled = !labRecs.length;
+  const pick = $('labPick');
+  pick.innerHTML = '<option value="">記録から遊ぶ</option>' + labRecs.map((r, x) => `<option value="${r.id}">${x + 1}　${boxName(r.box)}　最短${r.metrics.best}　段${r.level || '-'}${r.solved ? '　解けた' : ''}</option>`).join('');
+}
+document.querySelectorAll('#rate button').forEach((b) => b.addEventListener('click', () => {
+  if (!labCur) return;
+  labCur.level = Number(b.dataset.lv);
+  if (!labRecs.some((r) => r.id === labCur.id)) labRecs.push(labCur);
+  labSave(); labUi();
+}));
+// 解けたら、記録済みの面なら解けたことと最少の手数を書き足す（未記録なら段を付けるときにいっしょに入る）
+function labCleared() {
+  if (!labCur) return;
+  labCur.solved = true;
+  labCur.moves = labCur.moves == null ? history.length : Math.min(labCur.moves, history.length);
+  if (labRecs.some((r) => r.id === labCur.id)) labSave();
+}
+$('labPick').addEventListener('change', () => {
+  const rec = labRecs.find((r) => String(r.id) === $('labPick').value);
+  $('labPick').value = '';
+  if (!rec || mode === 'walking' || anim) return;
+  labStop();
+  labPlay(rec);
+});
+$('labExport').addEventListener('click', async () => {
+  const text = JSON.stringify(labRecs, null, 1);
+  try {
+    await navigator.clipboard.writeText(text);
+    $('labMsg').textContent = 'コピーした';
+  } catch {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = 'cube-flip-lab.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    $('labMsg').textContent = '保存した';
+  }
+});
+$('labClear').addEventListener('click', () => {
+  if (!labRecs.length || !confirm(`記録 ${labRecs.length}件をすべて消す？`)) return;
+  labRecs = []; labSave(); labUi();
 });
 
 chooseSet('3');

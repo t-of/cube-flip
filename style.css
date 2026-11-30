@@ -66,6 +66,26 @@ button { font: inherit; color: inherit; }
 .btn--main { flex: 1.4; background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
 .btn:disabled { opacity: 0.35; cursor: default; }
 
-.sets { display: flex; gap: 6px; justify-content: center; padding-top: 6px; }
-.sets button { min-width: 44px; min-height: 36px; border-radius: 10px; border: 2px solid #3a3a52; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.sets { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding-top: 6px; }
+.sets button { min-width: 44px; min-height: 36px; white-space: nowrap; padding: 0 8px; border-radius: 10px; border: 2px solid #3a3a52; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
 .sets button[aria-pressed="true"] { background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
+
+/* 実験の画面 */
+.lab { padding: 6px 0; font-size: 14px; }
+.lab summary { cursor: pointer; padding: 6px 4px; min-height: 36px; color: var(--muted); }
+.lab select { min-height: 44px; border-radius: 10px; border: 2px solid #3a3a52; background: #16161f; color: inherit; font: inherit; padding: 0 10px; }
+.lab__sel { display: flex; gap: 8px; }
+.lab__sel select { flex: 1; }
+.lab__nums { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding-top: 8px; }
+.num { display: flex; align-items: center; gap: 4px; }
+.num span { flex: 1; font-weight: 700; }
+.num b { min-width: 1.6em; text-align: center; font-variant-numeric: tabular-nums; }
+.num button { width: 44px; height: 44px; border-radius: 10px; border: 2px solid #3a3a52; background: transparent; font-weight: 700; font-size: 18px; cursor: pointer; }
+.lab__row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.lab__row .btn { flex: 0 0 auto; min-width: 96px; }
+.lab__row span { flex: 1; color: var(--muted); }
+.lab__row .pill { min-height: 44px; }
+.lab__rate { display: flex; gap: 6px; }
+.lab__rate button { flex: 1; min-height: 44px; border-radius: 10px; border: 2px solid #3a3a52; background: transparent; font-weight: 700; cursor: pointer; }
+.lab__rate button[aria-pressed="true"] { background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
+#labPick { width: 100%; }
