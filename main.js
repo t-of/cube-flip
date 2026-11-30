@@ -164,7 +164,14 @@ function charPose() {
     return { i: sm.f[1], j: sm.f[2], d: sm.d, z: sm.f[3], owner: [sm.f[1], sm.f[2]] };
   }
   const p = walker.path;
-  const t = Math.min((performance.now() - walker.t0) / STEP, p.length - 1);
+  const el = (performance.now() - walker.t0) / STEP;
+  if (walker.out && el > p.length - 1) {
+    // 盤の外へ 1 歩はみ出し、そのあと落ちる
+    const a = p[p.length - 1], o = Math.min(el - (p.length - 1), 1);
+    const q = Math.max((el - p.length) * STEP / FALL, 0);
+    return { z: h[a.i * N + a.j], i: a.i + DI[a.d] * o, j: a.j + DJ[a.d] * o, d: a.d, owner: [a.i, a.j], fall: q };
+  }
+  const t = Math.min(el, p.length - 1);
   const k = Math.min(Math.floor(t), p.length - 1);
   const a = p[k], b = p[Math.min(k + 1, p.length - 1)];
   const f = k === p.length - 1 ? 0 : t - k;
@@ -197,12 +204,26 @@ function draw() {
       }
       face3([[i, j, v], [i + 1, j, v], [i + 1, j + 1, v], [i, j + 1, v]], COL.top);
       drawMarksAt([i, j]);
-      if (pose.owner[0] === i && pose.owner[1] === j && !(anim && !walker && anim.moved.has(startIdx()))) {
+      if (!pose.fall && pose.owner[0] === i && pose.owner[1] === j && !(anim && !walker && anim.moved.has(startIdx()))) {
         drawChar(X(pose.i + 0.5, pose.j + 0.5), Y(pose.i + 0.5, pose.j + 0.5, pose.z), pose.d);
       }
     }
   }
+  if (pose.fall) {
+    const q = Math.min(pose.fall, 1), x = X(pose.i + 0.5, pose.j + 0.5), y = Y(pose.i + 0.5, pose.j + 0.5, pose.z) + q * q * view.s * 8;
+    ctx.save();
+    ctx.globalAlpha = 1 - q * 0.8;
+    ctx.translate(x, y); ctx.scale(1 - q * 0.5, 1 - q * 0.5); ctx.translate(-x, -y);
+    drawChar(x, y, pose.d);
+    ctx.restore();
+  }
   if (anim) drawFlip();
+  if (mode === 'failed' && walker && walker.out) {
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${Math.round(cv.width / 9)}px sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('ゲームオーバー', cv.width / 2, cv.height / 2);
+  }
 }
 
 // 裏返し中は、六角形を黒く抜いて、3 枚のひし形を印ごと回す
@@ -237,13 +258,14 @@ function drawFlip() {
 
 const FLIP = 250;
 const STEP = 300;
+const FALL = 600;
 
 function tick() {
   draw();
   if (anim && performance.now() - anim.t0 >= FLIP) { anim = null; ui(); draw(); }
   if (walker) {
     const n = walker.path.length - 1;
-    if (performance.now() - walker.t0 >= n * STEP + (walker.ok ? 0 : 150)) {
+    if (performance.now() - walker.t0 >= n * STEP + (walker.ok ? 0 : walker.out ? STEP + FALL : 150)) {
       mode = walker.ok ? 'cleared' : 'failed';
       ui(); draw();
       return;
@@ -287,7 +309,7 @@ $('go').addEventListener('click', () => {
   if (mode === 'cleared') return loadStage(stageNo + 1 < CF.STAGES.length ? stageNo + 1 : 0);
   if (mode !== 'edit' || anim) return;
   const w = CF.walk({ h, marks });
-  walker = { path: w.path, ok: w.ok, t0: performance.now() };
+  walker = { path: w.path, ok: w.ok, out: w.why === 'out', t0: performance.now() };
   mode = 'walking';
   ui();
   requestAnimationFrame(tick);

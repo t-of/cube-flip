@@ -82,7 +82,7 @@
     const seen = new Set();
     for (;;) {
       const ni = i + DI[d], nj = j + DJ[d];
-      if (ni < 0 || nj < 0 || ni >= N || nj >= N) return { path, ok: false };
+      if (ni < 0 || nj < 0 || ni >= N || nj >= N) return { path, ok: false, why: 'out' };
       const df = h[ni * N + nj] - h[i * N + j];
       if (df) {
         const f = Math.abs(df) === 1 && wallFace(h, i, j, d, df);
