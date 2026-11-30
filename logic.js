@@ -11,8 +11,8 @@
 // 印（mark）は {t, f, d}。t: start / goal / turn（黄）、wall（ピンク・水色）。
 //   向き d: 黄は 0..3（i+ j+ i- j-）、wall は 1=上 / -1=下。回ると 180 度ひっくり返る。
 (function (root) {
-  const N = 4;
-  const C = 4;
+  const N = 3;
+  const C = 3;
   const DI = [1, 0, -1, 0];
   const DJ = [0, 1, 0, -1];
 
@@ -113,12 +113,12 @@
 
   // ステージ。tools/solve.mjs で最短手数を確かめた（best）。どの印も、抜くと最短が増えるか解けなくなる
   const STAGES = [
-    { start: [1,1,1], goal: [3,0], turns: [[1,3,2],[3,3,1]], walls: [['c',1,4,'up'],['c',3,4,'down']], best: 3 },
-    { start: [0,1,0], goal: [1,3], turns: [[3,1,3],[3,3,0]], walls: [['p',1,4,'up']], best: 5 },
-    { start: [1,2,3], goal: [0,0], turns: [[1,3,0],[0,3,1]], walls: [['c',0,4,'down']], best: 7 },
-    { start: [3,1,3], goal: [2,2], turns: [[3,2,2]], walls: [['c',3,3,'down']], best: 9 },
-    { start: [0,3,2], goal: [3,2], turns: [[2,3,1],[2,1,2],[3,1,1]], walls: [['p',1,3,'up']], best: 11 },
-    { start: [3,2,3], goal: [2,0], turns: [[3,3,0],[2,3,3]], walls: [['p',3,2,'down'],['c',2,3,'down']], best: 13 },
+    { start: [2,1,3], goal: [0,0], turns: [[2,2,0],[0,2,3]], walls: [['p',2,3,'down']], best: 2 },
+    { start: [2,0,2], goal: [2,1], turns: [[0,0,1],[0,2,0],[2,2,1]], walls: [['p',2,3,'down']], best: 3 },
+    { start: [2,0,1], goal: [0,2], turns: [[2,2,0]], walls: [['c',2,3,'down']], best: 4 },
+    { start: [2,2,2], goal: [1,0], turns: [[0,2,1],[0,0,0]], walls: [['p',2,2,'up'],['c',0,3,'down']], best: 5 },
+    { start: [1,2,2], goal: [1,0], turns: [[2,2,3],[2,0,0]], walls: [['p',2,2,'up'],['c',2,2,'down']], best: 7 },
+    { start: [1,1,2], goal: [2,2], turns: [[0,1,3],[0,2,2]], walls: [['p',1,2,'up'],['p',2,2,'down']], best: 10 },
   ];
 
   const api = { N, C, DI, DJ, moves, apply, inverse, key, walk, wallFace, flipFaces, init, canRemove, canPlace, same, STAGES };

@@ -55,6 +55,19 @@ function route(st, maxD) {
   return null;
 }
 
+// 最短手数以内の解（途中でゴールに着かない手順）の数と、解ける盤面の数
+function count(st, maxD) {
+  let seqs = 0;
+  const boards = new Set();
+  const go = (s, d) => {
+    if (CF.walk(s).ok) { seqs++; boards.add(CF.key(s)); return; }
+    if (d === maxD) return;
+    for (const m of CF.moves(s.h)) go(CF.apply(s, m), d + 1);
+  };
+  go(CF.init(st), 0);
+  return { seqs, boards: boards.size };
+}
+
 if (process.argv[2] === 'gen') {
   let sd = Number(process.argv[3] || 1) >>> 0;
   const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -128,6 +141,7 @@ if (process.argv[2] === 'gen') {
   CF.STAGES.forEach((st, n) => {
     const d = solve(st);
     const ok = d > 0 && allNeeded(st, d), wn = wallsNeeded(st, d);
-    console.log(`ステージ${n + 1}: 最短 ${d} 手（best ${st.best}）${d === st.best ? '' : ' 不一致'} 全印必要=${ok} 壁の印必須=${wn}`);
+    const c = count(st, d);
+    console.log(`ステージ${n + 1}: 最短 ${d} 手（best ${st.best}）${d === st.best ? '' : ' 不一致'} 全印必要=${ok} 壁の印必須=${wn} 解の手順 ${c.seqs} 通り・解ける盤面 ${c.boards} 個`);
   });
 }
