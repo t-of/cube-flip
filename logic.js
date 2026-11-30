@@ -2,6 +2,14 @@
 
 // 盤面のきまり（画面から独立）。tools/solve.mjs（最短手数の探索）からも読む。
 // h は N*N の平坦な配列（h[i*N+j]）。向き d: 0=+i 1=+j 2=-i 3=-j
+//
+// ひし形の位置（face）は [型, a, b, c]
+//   [0, i, j, z]      上面（黄）。マス (i,j) の高さ z の面
+//   [1, p, j, k]      ピンク。i=p の平面にある、j 列・段 k（高さ k-1〜k）の面（p=0 は奥の壁）
+//   [2, q, i, k]      水色。j=q の平面にある、i 列・段 k の面（q=0 は奥の壁）
+// ひし形はいつも全部見えている。裏返しでは六角形の 3 枚が中心について点対称へ移る。
+// 印（mark）は {t, f, d}。t: start / goal / turn（黄）、wall（ピンク・水色）。
+//   向き d: 黄は 0..3（i+ j+ i- j-）、wall は 1=上 / -1=下。回ると 180 度ひっくり返る。
 (function (root) {
   const N = 4;
   const C = 4;
@@ -9,6 +17,7 @@
   const DJ = [0, 1, 0, -1];
 
   const hAt = (h, i, j, out) => (i < 0 || j < 0 || i >= N || j >= N ? out : h[i * N + j]);
+  const same = (f, g) => f[0] === g[0] && f[1] === g[1] && f[2] === g[2] && f[3] === g[3];
 
   function canRemove(h, i, j) {
     const v = h[i * N + j];
@@ -31,66 +40,88 @@
     return out;
   }
 
-  function apply(h, m) {
-    const g = h.slice();
-    g[m.i * N + m.j] += m.kind === 'place' ? 1 : -1;
-    return g;
+  // 裏返す前の h で、動く 3 枚の「前の位置 → 後の位置」（黄・ピンク・水色の順）
+  function flipFaces(h, m) {
+    const { i, j } = m, v = h[i * N + j];
+    if (m.kind === 'remove') {
+      return { from: [[0, i, j, v], [1, i + 1, j, v], [2, j + 1, i, v]], to: [[0, i, j, v - 1], [1, i, j, v], [2, j, i, v]] };
+    }
+    return { from: [[0, i, j, v], [1, i, j, v + 1], [2, j, i, v + 1]], to: [[0, i, j, v + 1], [1, i + 1, j, v + 1], [2, j + 1, i, v + 1]] };
+  }
+  const turned = (k) => (k.t === 'goal' ? 0 : k.t === 'wall' ? -k.d : (k.d + 2) & 3);
+
+  // s = { h, marks }。裏返したあとの s（もとは変えない）
+  function apply(s, m) {
+    const ff = flipFaces(s.h, m);
+    const h = s.h.slice();
+    h[m.i * N + m.j] += m.kind === 'place' ? 1 : -1;
+    const marks = s.marks.map((k) => {
+      const x = ff.from.findIndex((f) => same(f, k.f));
+      return x < 0 ? k : { t: k.t, f: ff.to[x], d: turned(k) };
+    });
+    return { h, marks };
   }
   const inverse = (m) => ({ kind: m.kind === 'place' ? 'remove' : 'place', i: m.i, j: m.j });
+  const key = (s) => s.h.join('') + '|' + s.marks.map((k) => k.f.join() + ':' + k.d).join(';');
 
-  // 壁の面の矢印は、立方体 (i, j, 段 k) の +i 向き（軸 'i'、ピンク）か +j 向き（軸 'j'、水色）の面 1 枚に付く。
-  // 段 k は高さ k-1〜k。矢印は [i, j, 軸, k, 'up'|'down']。
-  // (i,j) から向き d へ進んで 1 段だけ違うときに使う面（なければ null）。登りは高い側へ、降りは今いる高い側から。
-  function faceKey(h, i, j, d, df) {
+  // (i,j) から向き d へ進んで 1 段だけ違うときに使う壁のひし形（なければ null）。
+  // 登りは隣（こちら向きの一番上の面）、降りは今いるマス（隣向きの一番上の面）。
+  function wallFace(h, i, j, d, df) {
     const ni = i + DI[d], nj = j + DJ[d];
-    if (df === 1) return d >= 2 ? [ni, nj, d === 2 ? 'i' : 'j', h[ni * N + nj], 'up'] : null;
-    if (df === -1) return d < 2 ? [i, j, d === 0 ? 'i' : 'j', h[i * N + j], 'down'] : null;
+    if (df === 1) return d >= 2 ? (d === 2 ? [1, i, j, h[ni * N + nj]] : [2, j, i, h[ni * N + nj]]) : null;
+    if (df === -1) return d < 2 ? (d === 0 ? [1, i + 1, j, h[i * N + j]] : [2, j + 1, i, h[i * N + j]]) : null;
     return null;
   }
-  // その面が見えているか（高さが k 以上で、隣が k より低い）
-  function faceVisible(h, i, j, ax, k) {
-    return h[i * N + j] >= k && hAt(h, ax === 'i' ? i + 1 : i, ax === 'i' ? j : j + 1, 0) < k;
-  }
 
-  // キャラを歩かせる。path は通ったマス（その場所を出るときの向きつき）。ok はゴールに着いたか。
-  // arrows は上面の矢印 [i, j, 向き]（乗ると曲がる）。edges は壁の面の矢印（上）。
-  // 矢印のない境目は、同じ高さのときだけ進む。矢印のある境目は、その矢印（登り・降り・段）どおりの段差のときだけ進む。矢印は面が隠れていても効く。
-  function walk(h, st) {
-    let i = st.start[0], j = st.start[1], d = st.dir;
+  // キャラを歩かせる。path は通ったマス（そこを出るときの向きつき）。ok はゴールに着いたか。
+  function walk(s) {
+    const { h, marks } = s;
+    const sm = marks.find((k) => k.t === 'start'), gm = marks.find((k) => k.t === 'goal');
+    let i = sm.f[1], j = sm.f[2], d = sm.d;
     const path = [{ i, j, d }];
-    for (let n = 0; n < 64; n++) {
+    const seen = new Set();
+    for (;;) {
       const ni = i + DI[d], nj = j + DJ[d];
       if (ni < 0 || nj < 0 || ni >= N || nj >= N) return { path, ok: false };
       const df = h[ni * N + nj] - h[i * N + j];
-      // この境目（高い側のマスの面）に矢印が付いていれば、それと同じ段差でなければ失敗。付いていなければ同じ高さだけ進める
-      const hi = d < 2 ? [i, j] : [ni, nj], ax = d % 2 ? 'j' : 'i';
-      const on = (st.edges || []).filter((r) => r[0] === hi[0] && r[1] === hi[1] && r[2] === ax);
-      if (on.length || df) {
-        const f = faceKey(h, i, j, d, df);
-        if (!f || !on.some((r) => r.every((v, x) => v === f[x]))) return { path, ok: false };
+      if (df) {
+        const f = Math.abs(df) === 1 && wallFace(h, i, j, d, df);
+        if (!f || !marks.some((k) => k.t === 'wall' && k.d === df && same(k.f, f))) return { path, ok: false };
       }
       i = ni; j = nj;
-      const a = st.arrows.find((r) => r[0] === i && r[1] === j);
-      if (a) d = a[2];
+      const t = marks.find((k) => k.t === 'turn' && k.f[1] === i && k.f[2] === j);
+      if (t) d = t.d;
       path.push({ i, j, d });
-      if (i === st.goal[0] && j === st.goal[1]) return { path, ok: true };
+      if (i === gm.f[1] && j === gm.f[2]) return { path, ok: true };
+      const q = (i * N + j) * 4 + d;
+      if (seen.has(q)) return { path, ok: false };
+      seen.add(q);
     }
-    return { path, ok: false };
   }
 
-  // ステージ: 初期は全部立方体（全マスの高さ C）。start/goal は [i, j]、arrows は [i, j, 向き]、edges は壁の面の矢印
-  // tools/solve.mjs で最短手数を確かめた（best）。どの矢印も、抜くと最短が変わる
-  const CUBE = new Array(N * N).fill(C);
-  const STAGES = [
-    { start: [1,3], dir: 3, goal: [1,1], arrows: [], edges: [[1,2,'j',4,'up']], best: 3 },
-    { start: [1,3], dir: 0, goal: [3,3], arrows: [], edges: [[1,3,'i',3,'down']], best: 5 },
-    { start: [3,0], dir: 2, goal: [2,1], arrows: [[2,0,1]], edges: [[2,0,'i',4,'up'],[2,0,'j',4,'down']], best: 7 },
-    { start: [1,1], dir: 3, goal: [0,3], arrows: [[1,0,2],[0,0,1]], edges: [[1,0,'j',4,'up']], best: 9 },
-    { start: [3,2], dir: 3, goal: [1,1], arrows: [[3,0,2],[2,0,1],[2,1,2]], edges: [[3,0,'j',3,'up'],[1,1,'i',4,'up']], best: 11 },
-    { start: [2,1], dir: 2, goal: [2,2], arrows: [[0,1,1],[0,2,0]], edges: [[1,1,'i',4,'up'],[0,2,'i',4,'down'],[1,2,'i',3,'down']], best: 12 },
-  ].map((s) => ({ ...s, h: CUBE }));
+  // ステージの初期状態（全部立方体。印は上面 z=C、ピンク・水色は p=N / q=N の面にある）
+  // start [i,j,向き]、goal [i,j]、turns [[i,j,向き]]、walls [['p'|'c', 列, 段, 'up'|'down']]（p は j 列、c は i 列）
+  function init(st) {
+    const marks = [
+      { t: 'start', f: [0, st.start[0], st.start[1], C], d: st.start[2] },
+      { t: 'goal', f: [0, st.goal[0], st.goal[1], C], d: 0 },
+      ...(st.turns || []).map(([i, j, d]) => ({ t: 'turn', f: [0, i, j, C], d })),
+      ...(st.walls || []).map(([c, a, k, u]) => ({ t: 'wall', f: [c === 'p' ? 1 : 2, N, a, k], d: u === 'up' ? 1 : -1 })),
+    ];
+    return { h: new Array(N * N).fill(C), marks };
+  }
 
-  const api = { N, C, DI, DJ, moves, apply, inverse, walk, faceKey, faceVisible, canRemove, canPlace, STAGES };
+  // ステージ。tools/solve.mjs で最短手数を確かめた（best）。どの印も、抜くと最短が増えるか解けなくなる
+  const STAGES = [
+    { start: [1,1,1], goal: [3,0], turns: [[1,3,2],[3,3,1]], walls: [['c',1,4,'up'],['c',3,4,'down']], best: 3 },
+    { start: [0,1,0], goal: [1,3], turns: [[3,1,3],[3,3,0]], walls: [['p',1,4,'up']], best: 5 },
+    { start: [1,2,3], goal: [0,0], turns: [[1,3,0],[0,3,1]], walls: [['c',0,4,'down']], best: 7 },
+    { start: [3,1,3], goal: [2,2], turns: [[3,2,2]], walls: [['c',3,3,'down']], best: 9 },
+    { start: [0,3,2], goal: [3,2], turns: [[2,3,1],[2,1,2],[3,1,1]], walls: [['p',1,3,'up']], best: 11 },
+    { start: [3,2,3], goal: [2,0], turns: [[3,3,0],[2,3,3]], walls: [['p',3,2,'down'],['c',2,3,'down']], best: 13 },
+  ];
+
+  const api = { N, C, DI, DJ, moves, apply, inverse, key, walk, wallFace, flipFaces, init, canRemove, canPlace, same, STAGES };
   if (typeof module !== 'undefined') module.exports = api;
   else root.CF = api;
 })(typeof self !== 'undefined' ? self : this);

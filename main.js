@@ -35,8 +35,8 @@ const $ = (id) => document.getElementById(id);
 const K = Math.sqrt(3) / 2;
 
 let stageNo = 0;
-let st, h, history, mode;     // mode: edit / walking / failed / cleared
-let anim = null;              // 裏返し { m, t0 }
+let st, h, marks, history, mode;  // mode: edit / walking / failed / cleared。marks は印（logic.js 冒頭）
+let anim = null;              // 裏返し { m, t0, prev（裏返す前の印）, moved（動いた印の番号） }
 let walker = null;            // 歩き { path, ok, t0 }
 let view = { s: 40, ox: 0, oy: 0 };
 
@@ -47,7 +47,7 @@ const py = (i, j, z) => (i + j) / 2 - z;
 function loadStage(n) {
   stageNo = n;
   st = CF.STAGES[n];
-  h = st.h.slice();
+  ({ h, marks } = CF.init(st));
   history = [];
   anim = null; walker = null;
   mode = 'edit';
@@ -90,15 +90,9 @@ function poly(pts, fill, line = true) {
 // 3D の点の並びを描く
 const face3 = (pts, fill) => poly(pts.map(([i, j, z]) => [X(i, j), Y(i, j, z)]), fill);
 
-// 壁の面の矢印。見えている面（高さが k 以上で、隣が k より低い）のひし形に、上か下を指す黒い矢印を描く
-function drawFaceArrows(i, j) {
-  for (const [ei, ej, ax, k, type] of st.edges || []) {
-    if (ei !== i || ej !== j || !CF.faceVisible(h, i, j, ax, k)) continue;
-    const u = type === 'up' ? 1 : -1;
-    const P = (a, b) => (ax === 'i' ? [i + 1, j + 0.5 + b, k - 0.5 + u * a] : [i + 0.5 - b, j + 1, k - 0.5 + u * a]);
-    face3([[-0.32, -0.11], [0.04, -0.11], [0.04, -0.27], [0.36, 0], [0.04, 0.27], [0.04, 0.11], [-0.32, 0.11]].map(([a, b]) => P(a, b)), '#0d0d16');
-  }
-}
+// 印をひし形に描く。位置は face（logic.js 冒頭）だけで決まる（高さ h は要らない）
+const DARK = '#0d0d16';
+const ARROW = [[-0.3, -0.1], [0.05, -0.1], [0.05, -0.24], [0.36, 0], [0.05, 0.24], [0.05, 0.1], [-0.3, 0.1]];
 
 // 上面の上の図形（a: 前向き, b: 横向きの座標）
 function onTop(i, j, z, d, pts, fill) {
@@ -107,19 +101,40 @@ function onTop(i, j, z, d, pts, fill) {
   face3(p, fill);
 }
 
-function drawMarks(i, j, z) {
-  const A = st.arrows.find((r) => r[0] === i && r[1] === j);
-  if (A) onTop(i, j, z, A[2], [[-0.3, -0.1], [0.05, -0.1], [0.05, -0.24], [0.36, 0], [0.05, 0.24], [0.05, 0.1], [-0.3, 0.1]], '#0d0d16');
-  if (st.goal[0] === i && st.goal[1] === j) {
-    const ring = (r, rev) => { const a = []; for (let k = 0; k < 24; k++) { const t = (rev ? -k : k) / 24 * Math.PI * 2; a.push([Math.cos(t) * r, Math.sin(t) * r]); } return a; };
-    onTop(i, j, z, 0, ring(0.34), '#fff');
-    onTop(i, j, z, 0, ring(0.2), COL.top);
-    onTop(i, j, z, 0, ring(0.1), '#0d0d16');
+function drawMark(k) {
+  const [ty, a, b, c] = k.f;
+  if (k.t === 'start') return;      // キャラで描く
+  if (k.t === 'goal') {
+    const ring = (r) => { const q = []; for (let n = 0; n < 24; n++) { const t = n / 24 * Math.PI * 2; q.push([Math.cos(t) * r, Math.sin(t) * r]); } return q; };
+    onTop(a, b, c, 0, ring(0.34), '#fff');
+    onTop(a, b, c, 0, ring(0.2), COL.top);
+    onTop(a, b, c, 0, ring(0.1), DARK);
+  } else if (ty === 0) {
+    onTop(a, b, c, k.d, ARROW, DARK);
+  } else {
+    // 壁: 上向き（d=1）か下向き（d=-1）。ピンクは j 列、水色は i 列
+    const P = ty === 1 ? (x, y) => [a, b + 0.5 + y, c - 0.5 + k.d * x] : (x, y) => [b + 0.5 - y, a, c - 0.5 + k.d * x];
+    face3(ARROW.map(([x, y]) => P(x, y)), DARK);
   }
 }
 
-function drawChar(ci, cj, z, d) {
-  const x = X(ci + 0.5, cj + 0.5) , y = Y(ci + 0.5, cj + 0.5, z);
+// その印を描くマス（奥の壁は null）。手前のマスが上から描かれても隠れないよう、マスの描画の直後に描く
+function ownerOf(k) {
+  const [ty, a, b] = k.f;
+  if (ty === 0) return [a, b];
+  if (a < 1) return null;
+  return ty === 1 ? [a - 1, b] : [b, a - 1];
+}
+function drawMarksAt(cell) {
+  marks.forEach((k, x) => {
+    if (anim && anim.moved.has(x)) return;
+    const o = ownerOf(k);
+    if (cell ? o && o[0] === cell[0] && o[1] === cell[1] : !o) drawMark(k);
+  });
+}
+
+// 画面上の (x, y) に立つキャラ。向き d は i, j の向き
+function drawChar(x, y, d) {
   const s = view.s;
   // 影
   ctx.fillStyle = 'rgba(0,0,0,.35)';
@@ -129,7 +144,7 @@ function drawChar(ci, cj, z, d) {
   ctx.fillStyle = '#fff';
   ctx.beginPath(); ctx.arc(x, y - s * 0.34, s * 0.24, 0, 7); ctx.fill(); ctx.stroke();
   // 向き（頭の上から前へ伸ばす三角）
-  const fx = X(ci + 0.5 + DI[d], cj + 0.5 + DJ[d]) - x, fy = Y(ci + 0.5 + DI[d], cj + 0.5 + DJ[d], z) - y;
+  const fx = (DJ[d] - DI[d]) * K * s, fy = (DI[d] + DJ[d]) / 2 * s;
   const L = Math.hypot(fx, fy), ux = fx / L, uy = fy / L;
   const cx = x + ux * s * 0.2, cy = y - s * 0.34 + uy * s * 0.12;
   ctx.fillStyle = COL.pink;
@@ -140,9 +155,14 @@ function drawChar(ci, cj, z, d) {
   ctx.closePath(); ctx.fill();
 }
 
+const startIdx = () => marks.findIndex((k) => k.t === 'start');
+
 // 歩いているキャラの位置と向き
 function charPose() {
-  if (!walker) return { i: st.start[0], j: st.start[1], d: st.dir, z: h[st.start[0] * N + st.start[1]], owner: [st.start[0], st.start[1]] };
+  if (!walker) {
+    const sm = marks.find((k) => k.t === 'start');
+    return { i: sm.f[1], j: sm.f[2], d: sm.d, z: sm.f[3], owner: [sm.f[1], sm.f[2]] };
+  }
   const p = walker.path;
   const t = Math.min((performance.now() - walker.t0) / STEP, p.length - 1);
   const k = Math.min(Math.floor(t), p.length - 1);
@@ -164,6 +184,7 @@ function draw() {
       face3([[a, 0, z], [a + 1, 0, z], [a + 1, 0, z + 1], [a, 0, z + 1]], COL.cyan);
     }
   }
+  drawMarksAt(null);
   const pose = charPose();
   for (let sum = 0; sum <= 2 * N - 2; sum++) {
     for (let i = 0; i < N; i++) {
@@ -175,17 +196,18 @@ function draw() {
         face3([[i, j + 1, z], [i + 1, j + 1, z], [i + 1, j + 1, z + 1], [i, j + 1, z + 1]], COL.cyan);
       }
       face3([[i, j, v], [i + 1, j, v], [i + 1, j + 1, v], [i, j + 1, v]], COL.top);
-      drawFaceArrows(i, j);
-      drawMarks(i, j, v);
-      if (pose.owner[0] === i && pose.owner[1] === j) drawChar(pose.i, pose.j, pose.z, pose.d);
+      drawMarksAt([i, j]);
+      if (pose.owner[0] === i && pose.owner[1] === j && !(anim && !walker && anim.moved.has(startIdx()))) {
+        drawChar(X(pose.i + 0.5, pose.j + 0.5), Y(pose.i + 0.5, pose.j + 0.5, pose.z), pose.d);
+      }
     }
   }
   if (anim) drawFlip();
 }
 
-// 裏返し中は、六角形を黒く抜いて、3 枚のひし形を回す
+// 裏返し中は、六角形を黒く抜いて、3 枚のひし形を印ごと回す
 function drawFlip() {
-  const { m, t0 } = anim;
+  const { m, t0, prev, moved } = anim;
   const t = Math.min((performance.now() - t0) / FLIP, 1);
   const e = t * t * (3 - 2 * t);
   const H = h[m.i * N + m.j];                 // 裏返したあとの高さ
@@ -200,7 +222,17 @@ function drawFlip() {
   poly([q(0, 0), q(-K * sg, -0.5 * sg), q(0, -sg), q(K * sg, -0.5 * sg)], COL.top);
   poly([q(0, 0), q(-K * sg, -0.5 * sg), q(-K * sg, 0.5 * sg), q(0, sg)], COL.pink);
   poly([q(0, 0), q(K * sg, -0.5 * sg), q(K * sg, 0.5 * sg), q(0, sg)], COL.cyan);
+  ctx.translate(-x, -y);
+  // 動く印は、裏返す前の位置と向きのまま、ひし形といっしょに回る
+  for (const x2 of moved) drawMark(prev[x2]);
   ctx.restore();
+  // キャラ（スタートの印）も、立っているひし形の中心を回す
+  if (moved.has(startIdx())) {
+    const k = prev[startIdx()];
+    const sx = X(k.f[1] + 0.5, k.f[2] + 0.5), sy = Y(k.f[1] + 0.5, k.f[2] + 0.5, k.f[3]);
+    const c = Math.cos(e * Math.PI), sn = Math.sin(e * Math.PI);
+    drawChar(x + (sx - x) * c - (sy - y) * sn, y + (sx - x) * sn + (sy - y) * c, e < 0.5 ? k.d : marks[startIdx()].d);
+  }
 }
 
 const FLIP = 250;
@@ -222,9 +254,12 @@ function tick() {
 
 function flip(m, record) {
   if (mode !== 'edit' || anim) return;
-  h = CF.apply(h, m);
+  const ff = CF.flipFaces(h, m);
+  const prev = marks, moved = new Set();
+  prev.forEach((k, x) => { if (ff.from.some((f) => CF.same(f, k.f))) moved.add(x); });
+  ({ h, marks } = CF.apply({ h, marks }, m));
   if (record) history.push(m);
-  anim = { m, t0: performance.now() };
+  anim = { m, t0: performance.now(), prev, moved };
   ui();
   requestAnimationFrame(tick);
 }
@@ -251,7 +286,7 @@ $('go').addEventListener('click', () => {
   if (mode === 'failed') return backToEdit();
   if (mode === 'cleared') return loadStage(stageNo + 1 < CF.STAGES.length ? stageNo + 1 : 0);
   if (mode !== 'edit' || anim) return;
-  const w = CF.walk(h, st);
+  const w = CF.walk({ h, marks });
   walker = { path: w.path, ok: w.ok, t0: performance.now() };
   mode = 'walking';
   ui();
