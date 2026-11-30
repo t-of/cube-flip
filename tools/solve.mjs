@@ -59,9 +59,16 @@ function pinKind(st, best, k) {
   CF.setPins(st.pins);
   return r;
 }
+// 星 1 つを抜いたとき（pinKind と同じ見方。S=最短が縮む、O=最短は同じで別の解が増える、-=変わらない）
+function starKind(st, best, k) {
+  const free = { ...st, stars: st.stars.filter((_, x) => x !== k) };
+  if (solve(free, best - 1) !== -1) return 'S';
+  return solSet(free, best).size !== solSet(st, best).size ? 'O' : '-';
+}
+const starsNeeded = (st, best) => (st.stars || []).every((_, k) => starKind(st, best, k) !== '-');
 const pinsNeeded = (st, best) => (st.pins || []).every((_, k) => pinKind(st, best, k) !== '-');
 const needed = (st, best) => solve(st, best) === -1;
-const allNeeded = (st, best) => parts(st).every((_, k) => needed(without(st, k), best)) && pinsNeeded(st, best);
+const allNeeded = (st, best) => parts(st).every((_, k) => needed(without(st, k), best)) && pinsNeeded(st, best) && starsNeeded(st, best);
 const wallsNeeded = (st, best) => (st.walls || []).length > 0 && needed({ ...st, walls: [] }, best);
 
 // 解の道すじ（1 つ）の手と、壁を登り降りした回数
@@ -161,6 +168,7 @@ if (process.argv[2] === 'gen') {
   const minM = Number(process.argv[7] || 0), maxM = Number(process.argv[8] || 5);
   const found = {};
   const nPins = Number(process.env.PINS || 0);
+  const nStars = Number(process.env.STARS || 0), starWall = process.env.STARW === '1';
   for (let t = 0; t < tries && want.some((w) => !found[w]); t++) {
     const w = want[ri(want.length)];
     if (found[w]) continue;
@@ -189,6 +197,7 @@ if (process.argv[2] === 'gen') {
     let i = ri(A), j = ri(B), d = ri(4);
     const marks = [{ t: 'start', f: [0, i, j, H[i * B + j]], d }];
     const seenC = new Set([i + ',' + j]);
+    const cand = [];   // 星を置ける場所（歩いた道の途中のマスと壁）
     const len = 2 + ri(6);
     let ok = true;
     for (let n = 0; n < len && ok; n++) {
@@ -205,12 +214,20 @@ if (process.argv[2] === 'gen') {
         d = e;
       }
       const df = H[(i + CF.DI[d]) * B + j + CF.DJ[d]] - H[i * B + j];
-      if (df) { const f = CF.wallFace(H, i, j, d, df); if (!f) { ok = false; break; } marks.push({ t: 'wall', f, d: df }); }
+      let wf = null;
+      if (df) { const f = CF.wallFace(H, i, j, d, df); if (!f) { ok = false; break; } marks.push({ t: 'wall', f, d: df }); wf = f; }
       i += CF.DI[d]; j += CF.DJ[d]; seenC.add(i + ',' + j);
+      cand.push(wf ? { wall: true, f: wf } : { f: [0, i, j, H[i * B + j]] });
     }
-    if (!ok || !marks.some((k) => k.t === 'wall') || marks.length > maxM + 1 || marks.length < minM + 1) continue;
+    if (!ok || !marks.some((k) => k.t === 'wall') || marks.filter((k) => k.t !== 'star').length > maxM + 1 || marks.length < minM + 1) continue;
     if (marks.some((k) => k.t === 'turn' && k.f[1] === i && k.f[2] === j)) continue;
+    cand.pop();   // 最後はゴールのマス（その手前の壁は残す）
+    if (cand.length < nStars) continue;
+    const pickS = [];
+    while (pickS.length < nStars) { const c = cand[ri(cand.length)]; if (!pickS.includes(c)) pickS.push(c); }
+    if (starWall && nStars && !pickS.some((c) => c.wall)) continue;
     marks.push({ t: 'goal', f: [0, i, j, H[i * B + j]], d: 0 });
+    for (const c of pickS) marks.push({ t: 'star', f: c.f, d: 0 });
     // 手をさかのぼって、始めの形のときの印の位置にする
     let back = { h: H, marks };
     for (let n = seq.length - 1; n >= 0; n--) back = CF.apply(back, CF.inverse(seq[n]));
@@ -221,6 +238,7 @@ if (process.argv[2] === 'gen') {
       if (k.t === 'start') st.start = [k.f[1], k.f[2], k.d];
       else if (k.t === 'goal') st.goal = [k.f[1], k.f[2]];
       else if (k.t === 'turn') st.turns.push([k.f[1], k.f[2], k.d]);
+      else if (k.t === 'star') { if (!rand && k.f[0] && k.f[1] !== (k.f[0] === 1 ? A : B)) bad = true; (st.stars = st.stars || []).push(k.f[0] ? [k.f[0] === 1 ? 'p' : 'c', k.f[2], k.f[3], ...(rand ? [k.f[1]] : [])] : [k.f[1], k.f[2]]); }
       else if (!rand && k.f[1] !== (k.f[0] === 1 ? A : B)) bad = true;
       else st.walls.push([k.f[0] === 1 ? 'p' : 'c', k.f[2], k.f[3], k.d === 1 ? 'up' : 'down', ...(rand ? [k.f[1]] : [])]);
     }
@@ -238,7 +256,7 @@ if (process.argv[2] === 'gen') {
 } else {
   const withCount = process.argv[2] === 'count';
   let bad = 0;
-  console.log('組 面  最短 best 状態 解ける形 当て率   惜しい 欲ばり 逆印 解d 印 全印必要 壁必須 釘');
+  console.log('組 面  最短 best 状態 解ける形 当て率   惜しい 欲ばり 逆印 解d 印 全印必要 壁必須 釘 星');
   for (const [name, set] of Object.entries(CF.SETS)) {
     useSize(...CF.dims(set));
     set.stages.forEach((st, n) => {
@@ -250,7 +268,7 @@ if (process.argv[2] === 'gen') {
       if (a.d !== d) bad++;
       let extra = '';
       if (withCount) { const c = count(st, d); extra = ` 解の手順 ${c.seqs} 通り・解ける盤面 ${c.boards} 個`; }
-      console.log(`${name.padEnd(3)} ${String(n + 1).padStart(2)} ${String(d).padStart(4)} ${String(st.best).padStart(4)}${d === st.best ? '' : '!'} ${String(a.states).padStart(5)} ${String(a.W).padStart(6)} ${pct(a.guess).padStart(7)} ${String(a.near).padStart(6)} ${(a.greedy ? '解ける' : '解けない').padEnd(5)} ${String(a.rev).padStart(3)} ${String(a.U).padStart(4)} ${String(nm).padStart(2)} ${ok} ${wn} ${(st.pins || []).map((_, k) => pinKind(st, d, k)).join('') || '・'}${extra}`);
+      console.log(`${name.padEnd(3)} ${String(n + 1).padStart(2)} ${String(d).padStart(4)} ${String(st.best).padStart(4)}${d === st.best ? '' : '!'} ${String(a.states).padStart(5)} ${String(a.W).padStart(6)} ${pct(a.guess).padStart(7)} ${String(a.near).padStart(6)} ${(a.greedy ? '解ける' : '解けない').padEnd(5)} ${String(a.rev).padStart(3)} ${String(a.U).padStart(4)} ${String(nm).padStart(2)} ${ok} ${wn} ${(st.pins || []).map((_, k) => pinKind(st, d, k)).join('') || '・'} ${(st.stars || []).map((_, k) => starKind(st, d, k)).join('') || '・'}${extra}`);
     });
   }
   if (bad) process.exitCode = 1;

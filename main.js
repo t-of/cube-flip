@@ -119,10 +119,39 @@ function onTop(i, j, z, d, pts, fill) {
   face3(p, fill);
 }
 
-function drawMark(k) {
+// 歩きで取った星（marks の番号 → 取った時刻の歩数）。歩いていなければ空
+function gotStars() {
+  const got = new Map();
+  if (!walker) return got;
+  const el = (performance.now() - walker.t0) / STEP;
+  walker.path.forEach((p, n) => { if (n <= el) p.got.forEach((x) => got.set(x, n)); });
+  return got;
+}
+const STAR = (() => { const q = []; for (let n = 0; n < 10; n++) { const r = n % 2 ? 0.13 : 0.3, t = n / 10 * Math.PI * 2 - Math.PI / 2; q.push([Math.cos(t) * r, Math.sin(t) * r]); } return q; })();
+// 星。z0 は取ってからの経過（歩数。0〜0.5 のあいだ、大きく光って消える）
+function drawStar(k, fade) {
+  const [ty, a, b, c] = k.f, u = 1 + (fade || 0) * 1.2;
+  ctx.globalAlpha = 1 - (fade || 0) * 2;
+  const pts = STAR.map(([x, y]) => [x * u, y * u]);
+  if (ty === 0) onTop(a, b, c, 0, pts, '#fff6c8');
+  else {
+    const P = ty === 1 ? (x, y) => [a, b + 0.5 + y, c - 0.5 + x] : (x, y) => [b + 0.5 - y, a, c - 0.5 + x];
+    face3(pts.map(([x, y]) => P(x, y)), '#fff6c8');
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawMark(k, open) {
   const [ty, a, b, c] = k.f;
   if (k.t === 'start') return;      // キャラで描く
+  if (k.t === 'star') return drawStar(k);
   if (k.t === 'goal') {
+    if (!open) {   // 閉じている（星が残っている）: ふたをした白い丸
+      const q = []; for (let n = 0; n < 24; n++) { const t = n / 24 * Math.PI * 2; q.push([Math.cos(t) * 0.34, Math.sin(t) * 0.34]); }
+      onTop(a, b, c, 0, q, '#fff');
+      onTop(a, b, c, 0, q.map(([x, y]) => [x * 0.6, y * 0.6]), '#6a6a78');
+      return;
+    }
     const ring = (r) => { const q = []; for (let n = 0; n < 24; n++) { const t = n / 24 * Math.PI * 2; q.push([Math.cos(t) * r, Math.sin(t) * r]); } return q; };
     onTop(a, b, c, 0, ring(0.34), '#fff');
     onTop(a, b, c, 0, ring(0.2), COL.top);
@@ -156,10 +185,15 @@ function ownerOf(k) {
   return ty === 1 ? [a - 1, b] : [b, a - 1];
 }
 function drawMarksAt(cell) {
+  const got = gotStars();
+  const open = marks.every((k, x) => k.t !== 'star' || got.has(x));
+  const el = walker ? (performance.now() - walker.t0) / STEP : 0;
   marks.forEach((k, x) => {
     if (anim && anim.moved.has(x)) return;
     const o = ownerOf(k);
-    if (cell ? o && o[0] === cell[0] && o[1] === cell[1] : !o) drawMark(k);
+    if (!(cell ? o && o[0] === cell[0] && o[1] === cell[1] : !o)) return;
+    if (k.t === 'star' && got.has(x)) { if (mode === 'walking' && el - got.get(x) < 0.5) drawStar(k, (el - got.get(x)) / 0.5 * 0.5); return; }
+    drawMark(k, open);
   });
 }
 
@@ -278,7 +312,7 @@ function drawFlip() {
   poly([q(0, 0), q(K * sg, -0.5 * sg), q(K * sg, 0.5 * sg), q(0, sg)], COL.cyan);
   ctx.translate(-x, -y);
   // 動く印は、裏返す前の位置と向きのまま、ひし形といっしょに回る
-  for (const x2 of moved) drawMark(prev[x2]);
+  for (const x2 of moved) drawMark(prev[x2], !prev.some((k) => k.t === 'star'));
   ctx.restore();
   // キャラ（スタートの印）も、立っているひし形の中心を回す
   if (moved.has(startIdx())) {
