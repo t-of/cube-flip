@@ -11,8 +11,10 @@
 // 印（mark）は {t, f, d}。t: start / goal / turn（黄）、wall（ピンク・水色）。
 //   向き d: 黄は 0..3（i+ j+ i- j-）、wall は 1=上 / -1=下。回ると 180 度ひっくり返る。
 (function (root) {
-  const N = 3;
-  const C = 3;
+  // 盤の大きさ n（箱は n×n×n）。setSize で変える。N は盤の一辺、C は高さ（どちらも n）
+  let N = 3;
+  let C = 3;
+  function setSize(n) { N = n; C = n; api.N = n; api.C = n; }
   const DI = [1, 0, -1, 0];
   const DJ = [0, 1, 0, -1];
 
@@ -111,17 +113,35 @@
     return { h: new Array(N * N).fill(C), marks };
   }
 
-  // ステージ。tools/solve.mjs で最短手数を確かめた（best）。どの印も、抜くと最短が増えるか解けなくなる
-  const STAGES = [
-    { start: [2,1,3], goal: [0,0], turns: [[2,2,0],[0,2,3]], walls: [['p',2,3,'down']], best: 2 },
-    { start: [2,0,2], goal: [2,1], turns: [[0,0,1],[0,2,0],[2,2,1]], walls: [['p',2,3,'down']], best: 3 },
-    { start: [2,0,1], goal: [0,2], turns: [[2,2,0]], walls: [['c',2,3,'down']], best: 4 },
-    { start: [2,2,2], goal: [1,0], turns: [[0,2,1],[0,0,0]], walls: [['p',2,2,'up'],['c',0,3,'down']], best: 5 },
-    { start: [1,2,2], goal: [1,0], turns: [[2,2,3],[2,0,0]], walls: [['p',2,2,'up'],['c',2,2,'down']], best: 7 },
-    { start: [1,1,2], goal: [2,2], turns: [[0,1,3],[0,2,2]], walls: [['p',1,2,'up'],['p',2,2,'down']], best: 10 },
-  ];
+  // ステージの組。キーは表示名、n は箱の大きさ。tools/solve.mjs で最短手数を確かめた（best）。
+  const SETS = {
+    '2': { n: 2, stages: [
+      { start: [0,1,0], goal: [1,0], turns: [[1,1,1]], walls: [['p',1,2,'up'],['c',1,2,'down']], best: 1 },
+      { start: [0,0,0], goal: [0,1], turns: [[1,0,3],[1,1,0]], walls: [['p',0,2,'up'],['p',1,2,'down']], best: 2 },
+      { start: [0,1,1], goal: [1,1], turns: [[0,0,0],[1,0,3]], walls: [['c',0,2,'down'],['p',0,2,'up']], best: 3 },
+      { start: [0,0,1], goal: [1,0], turns: [[0,1,2],[1,1,3]], walls: [['c',0,2,'up'],['p',1,1,'up'],['c',1,1,'down']], best: 4 },
+      { start: [0,1,0], goal: [0,0], turns: [[1,1,3],[1,0,0]], walls: [['c',1,1,'down'],['p',0,2,'down']], best: 5 },
+    ] },
+    '3': { n: 3, stages: [
+      { start: [2,1,3], goal: [0,0], turns: [[2,2,0],[0,2,3]], walls: [['p',2,3,'down']], best: 2 },
+      { start: [2,0,2], goal: [2,1], turns: [[0,0,1],[0,2,0],[2,2,1]], walls: [['p',2,3,'down']], best: 3 },
+      { start: [2,0,1], goal: [0,2], turns: [[2,2,0]], walls: [['c',2,3,'down']], best: 4 },
+      { start: [2,2,2], goal: [1,0], turns: [[0,2,1],[0,0,0]], walls: [['p',2,2,'up'],['c',0,3,'down']], best: 5 },
+      { start: [1,2,2], goal: [1,0], turns: [[2,2,3],[2,0,0]], walls: [['p',2,2,'up'],['c',2,2,'down']], best: 7 },
+      { start: [1,1,2], goal: [2,2], turns: [[0,1,3],[0,2,2]], walls: [['p',1,2,'up'],['p',2,2,'down']], best: 10 },
+      { start: [0,2,0], goal: [0,1], turns: [[2,2,1],[2,1,0]], walls: [['p',2,1,'up'],['p',1,1,'down']], best: 14 },
+    ] },
+    '3+': { n: 3, stages: [
+      { start: [1,1,0], goal: [1,0], turns: [[0,1,1],[0,2,2],[2,2,1],[2,0,2]], walls: [['p',1,3,'up'],['c',0,3,'up'],['c',2,3,'up']], best: 5 },
+      { start: [1,1,0], goal: [1,2], turns: [[0,1,3],[0,0,0],[2,0,3],[2,2,2]], walls: [['p',1,3,'up'],['p',0,3,'up'],['c',2,2,'up']], best: 7 },
+      { start: [1,1,3], goal: [2,1], turns: [[1,2,2],[0,2,1],[0,0,0],[2,0,3]], walls: [['c',1,2,'up'],['p',2,2,'up'],['c',0,3,'up'],['p',0,3,'up']], best: 9 },
+      { start: [0,0,1], goal: [1,0], turns: [[0,2,0],[2,2,3],[2,0,0]], walls: [['c',0,3,'down'],['c',0,2,'up'],['c',2,2,'up'],['p',0,3,'down']], best: 11 },
+      { start: [2,0,0], goal: [2,1], turns: [[1,0,3],[1,1,0],[0,1,3],[0,2,0],[2,2,1]], walls: [['c',0,2,'up'],['p',2,1,'up'],['c',2,1,'down']], best: 13 },
+      { start: [0,1,3], goal: [1,0], turns: [[0,2,0],[2,2,1],[2,0,0]], walls: [['c',0,2,'up'],['p',2,1,'down'],['c',2,1,'down'],['c',2,2,'up']], best: 14 },
+    ] },
+  };
 
-  const api = { N, C, DI, DJ, moves, apply, inverse, key, walk, wallFace, flipFaces, init, canRemove, canPlace, same, STAGES };
+  const api = { N, C, setSize, SETS, DI, DJ, moves, apply, inverse, key, walk, wallFace, flipFaces, init, canRemove, canPlace, same };
   if (typeof module !== 'undefined') module.exports = api;
   else root.CF = api;
 })(typeof self !== 'undefined' ? self : this);

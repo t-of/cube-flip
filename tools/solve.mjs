@@ -1,11 +1,13 @@
 // 最短手数の探索（開発用。アプリ本体からは読まない）。全ステージは立方体（全マス高さ 4）から始まる。
 // 状態は「高さ h ＋ 印の位置と向き」。
-//   node tools/solve.mjs                    ステージの最短手数と、印の必要性を出す
-//   node tools/solve.mjs gen SEED 3,5,7     候補を探して stages の素を出す
+//   node tools/solve.mjs                    全組・全ステージの最短手数と、印の必要性を出す
+//   node tools/solve.mjs count              さらに「最短手数以内の手順の数」も数える（重い）
+//   node tools/solve.mjs gen N SEED 3,5,7 [試行回数 最少印数 最多印数]   n×n×n の候補を探して stages の素を出す
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const CF = require('../logic.js');
-const { N, C } = CF;
+let N = 3, C = 3;
+const useSize = (n) => { CF.setSize(n); N = n; C = n; };
 
 // 立方体から maxD 手以内で、歩いてゴールできる最短手数（なければ -1）
 function solveState(s0, maxD) {
@@ -69,11 +71,13 @@ function count(st, maxD) {
 }
 
 if (process.argv[2] === 'gen') {
-  let sd = Number(process.argv[3] || 1) >>> 0;
+  useSize(Number(process.argv[3] || 3));
+  let sd = Number(process.argv[4] || 1) >>> 0;
   const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296);
   const ri = (n) => Math.floor(rnd() * n);
-  const want = (process.argv[4] || '3,5,7,9,11').split(',').map(Number);
-  const tries = Number(process.argv[5] || 3000);
+  const want = (process.argv[5] || '3,5,7,9,11').split(',').map(Number);
+  const tries = Number(process.argv[6] || 3000);
+  const minM = Number(process.argv[7] || 0), maxM = Number(process.argv[8] || 5);
   const found = {};
   for (let t = 0; t < tries && want.some((w) => !found[w]); t++) {
     const w = want[ri(want.length)];
@@ -90,7 +94,7 @@ if (process.argv[2] === 'gen') {
     if (seq.length < w) continue;
     // 目標の形の上を歩いて、曲がる・登る・降りるところに印を置く
     const H = s.h;
-    let i = ri(N), j = ri(N), d = ri(N);
+    let i = ri(N), j = ri(N), d = ri(4);
     const marks = [{ t: 'start', f: [0, i, j, H[i * N + j]], d }];
     const seenC = new Set([i + ',' + j]);
     const len = 2 + ri(6);
@@ -112,7 +116,7 @@ if (process.argv[2] === 'gen') {
       if (df) { const f = CF.wallFace(H, i, j, d, df); if (!f) { ok = false; break; } marks.push({ t: 'wall', f, d: df }); }
       i += CF.DI[d]; j += CF.DJ[d]; seenC.add(i + ',' + j);
     }
-    if (!ok || !marks.some((k) => k.t === 'wall') || marks.length > 5) continue;
+    if (!ok || !marks.some((k) => k.t === 'wall') || marks.length > maxM + 2 || marks.length < minM + 2) continue;
     if (marks.some((k) => k.t === 'turn' && k.f[1] === i && k.f[2] === j)) continue;
     marks.push({ t: 'goal', f: [0, i, j, H[i * N + j]], d: 0 });
     // 手をさかのぼって、立方体のときの印の位置にする
@@ -138,10 +142,19 @@ if (process.argv[2] === 'gen') {
     console.log(w, JSON.stringify(st));
   }
 } else {
-  CF.STAGES.forEach((st, n) => {
-    const d = solve(st);
-    const ok = d > 0 && allNeeded(st, d), wn = wallsNeeded(st, d);
-    const c = count(st, d);
-    console.log(`ステージ${n + 1}: 最短 ${d} 手（best ${st.best}）${d === st.best ? '' : ' 不一致'} 全印必要=${ok} 壁の印必須=${wn} 解の手順 ${c.seqs} 通り・解ける盤面 ${c.boards} 個`);
-  });
+  const withCount = process.argv[2] === 'count';
+  let bad = 0;
+  for (const [name, set] of Object.entries(CF.SETS)) {
+    useSize(set.n);
+    set.stages.forEach((st, n) => {
+      const d = solve(st);
+      const ok = d > 0 && allNeeded(st, d), wn = wallsNeeded(st, d);
+      if (d !== st.best) bad++;
+      const nm = (st.turns || []).length + (st.walls || []).length;
+      let extra = '';
+      if (withCount) { const c = count(st, d); extra = ` 解の手順 ${c.seqs} 通り・解ける盤面 ${c.boards} 個`; }
+      console.log(`[${name}] ステージ${n + 1}: 最短 ${d} 手（best ${st.best}）${d === st.best ? '' : ' 不一致'} 印 ${nm} 全印必要=${ok} 壁の印必須=${wn}${extra}`);
+    });
+  }
+  if (bad) process.exitCode = 1;
 }

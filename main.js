@@ -27,13 +27,15 @@ function setAudioSession(soundOn) {
 
 // ---- ここからアプリ本体 ----
 
-const { N, C, DI, DJ } = CF;
+const { DI, DJ } = CF;
+let N = 3, C = 3;                // 今の組の大きさ（setName を選ぶと変わる）
 const COL = { bg: '#0d0d16', top: '#F5C73B', pink: '#E8337A', cyan: '#35E0DD', line: '#000' };
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const $ = (id) => document.getElementById(id);
 const K = Math.sqrt(3) / 2;
 
+let setName = '3';
 let stageNo = 0;
 let st, h, marks, history, mode;  // mode: edit / walking / failed / cleared。marks は印（logic.js 冒頭）
 let anim = null;              // 裏返し { m, t0, prev（裏返す前の印）, moved（動いた印の番号） }
@@ -44,9 +46,11 @@ let view = { s: 40, ox: 0, oy: 0 };
 const px = (i, j) => (j - i) * K;
 const py = (i, j, z) => (i + j) / 2 - z;
 
+const stages = () => CF.SETS[setName].stages;
+
 function loadStage(n) {
   stageNo = n;
-  st = CF.STAGES[n];
+  st = stages()[n];
   ({ h, marks } = CF.init(st));
   history = [];
   anim = null; walker = null;
@@ -55,11 +59,23 @@ function loadStage(n) {
   draw();
 }
 
+function chooseSet(name) {
+  if (mode === 'walking' || anim) return;
+  setName = name;
+  CF.setSize(CF.SETS[name].n);
+  N = CF.N; C = CF.C;
+  document.querySelectorAll('#sets button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === name)));
+  st = null;
+  resize();
+  loadStage(0);
+}
+document.querySelectorAll('#sets button').forEach((b) => b.addEventListener('click', () => chooseSet(b.dataset.set)));
+
 function ui() {
   $('stageNo').textContent = `ステージ ${stageNo + 1}`;
   $('count').textContent = `手数 ${history.length} / 最短 ${st.best}`;
   const go = $('go');
-  go.textContent = mode === 'failed' ? 'やり直す' : mode === 'cleared' ? (stageNo + 1 < CF.STAGES.length ? '次へ' : '最初から') : '出発';
+  go.textContent = mode === 'failed' ? 'やり直す' : mode === 'cleared' ? (stageNo + 1 < stages().length ? '次へ' : '最初から') : '出発';
   go.disabled = mode === 'walking' || !!anim;
   $('undo').disabled = !history.length || mode === 'walking' || mode === 'cleared' || !!anim;
   $('reset').disabled = (!history.length && mode === 'edit') || mode === 'walking' || !!anim;
@@ -306,7 +322,7 @@ function backToEdit() { walker = null; mode = 'edit'; ui(); draw(); }
 
 $('go').addEventListener('click', () => {
   if (mode === 'failed') return backToEdit();
-  if (mode === 'cleared') return loadStage(stageNo + 1 < CF.STAGES.length ? stageNo + 1 : 0);
+  if (mode === 'cleared') return loadStage(stageNo + 1 < stages().length ? stageNo + 1 : 0);
   if (mode !== 'edit' || anim) return;
   const w = CF.walk({ h, marks });
   walker = { path: w.path, ok: w.ok, out: w.why === 'out', t0: performance.now() };
@@ -324,5 +340,4 @@ $('reset').addEventListener('click', () => {
   loadStage(stageNo);
 });
 
-resize();
-loadStage(0);
+chooseSet('3');

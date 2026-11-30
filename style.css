@@ -65,3 +65,7 @@ button { font: inherit; color: inherit; }
 }
 .btn--main { flex: 1.4; background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
 .btn:disabled { opacity: 0.35; cursor: default; }
+
+.sets { display: flex; gap: 6px; justify-content: center; padding-top: 6px; }
+.sets button { min-width: 44px; min-height: 36px; border-radius: 10px; border: 2px solid #3a3a52; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.sets button[aria-pressed="true"] { background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
