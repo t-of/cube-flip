@@ -90,6 +90,16 @@ function poly(pts, fill, line = true) {
 // 3D の点の並びを描く
 const face3 = (pts, fill) => poly(pts.map(([i, j, z]) => [X(i, j), Y(i, j, z)]), fill);
 
+// 壁の面の矢印。見えている面（高さが k 以上で、隣が k より低い）のひし形に、上か下を指す黒い矢印を描く
+function drawFaceArrows(i, j) {
+  for (const [ei, ej, ax, k, type] of st.edges || []) {
+    if (ei !== i || ej !== j || !CF.faceVisible(h, i, j, ax, k)) continue;
+    const u = type === 'up' ? 1 : -1;
+    const P = (a, b) => (ax === 'i' ? [i + 1, j + 0.5 + b, k - 0.5 + u * a] : [i + 0.5 - b, j + 1, k - 0.5 + u * a]);
+    face3([[-0.32, -0.11], [0.04, -0.11], [0.04, -0.27], [0.36, 0], [0.04, 0.27], [0.04, 0.11], [-0.32, 0.11]].map(([a, b]) => P(a, b)), '#0d0d16');
+  }
+}
+
 // 上面の上の図形（a: 前向き, b: 横向きの座標）
 function onTop(i, j, z, d, pts, fill) {
   const fi = DI[d], fj = DJ[d], si = -fj, sj = fi;
@@ -99,14 +109,7 @@ function onTop(i, j, z, d, pts, fill) {
 
 function drawMarks(i, j, z) {
   const A = st.arrows.find((r) => r[0] === i && r[1] === j);
-  if (A) {
-    // ふつう=黒、登り=ピンク（先に壁の印）、降り=水色（あとに壁の印）
-    const kind = A[3] || 0;
-    const col = kind === 1 ? COL.pink : kind === 2 ? COL.cyan : '#0d0d16';
-    onTop(i, j, z, A[2], [[-0.3, -0.1], [0.05, -0.1], [0.05, -0.24], [0.36, 0], [0.05, 0.24], [0.05, 0.1], [-0.3, 0.1]], col);
-    if (kind === 1) onTop(i, j, z, A[2], [[0.42, -0.3], [0.5, -0.3], [0.5, 0.3], [0.42, 0.3]], col);
-    if (kind === 2) onTop(i, j, z, A[2], [[-0.5, -0.3], [-0.42, -0.3], [-0.42, 0.3], [-0.5, 0.3]], col);
-  }
+  if (A) onTop(i, j, z, A[2], [[-0.3, -0.1], [0.05, -0.1], [0.05, -0.24], [0.36, 0], [0.05, 0.24], [0.05, 0.1], [-0.3, 0.1]], '#0d0d16');
   if (st.goal[0] === i && st.goal[1] === j) {
     const ring = (r, rev) => { const a = []; for (let k = 0; k < 24; k++) { const t = (rev ? -k : k) / 24 * Math.PI * 2; a.push([Math.cos(t) * r, Math.sin(t) * r]); } return a; };
     onTop(i, j, z, 0, ring(0.34), '#fff');
@@ -139,14 +142,15 @@ function drawChar(ci, cj, z, d) {
 
 // 歩いているキャラの位置と向き
 function charPose() {
-  if (!walker) return { i: st.start[0], j: st.start[1], d: st.dir, owner: [st.start[0], st.start[1]] };
+  if (!walker) return { i: st.start[0], j: st.start[1], d: st.dir, z: h[st.start[0] * N + st.start[1]], owner: [st.start[0], st.start[1]] };
   const p = walker.path;
   const t = Math.min((performance.now() - walker.t0) / STEP, p.length - 1);
   const k = Math.min(Math.floor(t), p.length - 1);
   const a = p[k], b = p[Math.min(k + 1, p.length - 1)];
   const f = k === p.length - 1 ? 0 : t - k;
   const d = a.d;
-  return { i: a.i + (b.i - a.i) * f, j: a.j + (b.j - a.j) * f, d, owner: DI[d] + DJ[d] > 0 && f > 0 ? [b.i, b.j] : [a.i, a.j] };
+  const za = h[a.i * N + a.j], zb = h[b.i * N + b.j];
+  return { z: za + (zb - za) * f, i: a.i + (b.i - a.i) * f, j: a.j + (b.j - a.j) * f, d, owner: DI[d] + DJ[d] > 0 && f > 0 ? [b.i, b.j] : [a.i, a.j] };
 }
 
 function draw() {
@@ -171,8 +175,9 @@ function draw() {
         face3([[i, j + 1, z], [i + 1, j + 1, z], [i + 1, j + 1, z + 1], [i, j + 1, z + 1]], COL.cyan);
       }
       face3([[i, j, v], [i + 1, j, v], [i + 1, j + 1, v], [i, j + 1, v]], COL.top);
+      drawFaceArrows(i, j);
       drawMarks(i, j, v);
-      if (pose.owner[0] === i && pose.owner[1] === j) drawChar(pose.i, pose.j, v, pose.d);
+      if (pose.owner[0] === i && pose.owner[1] === j) drawChar(pose.i, pose.j, pose.z, pose.d);
     }
   }
   if (anim) drawFlip();
