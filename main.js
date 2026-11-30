@@ -99,7 +99,14 @@ function onTop(i, j, z, d, pts, fill) {
 
 function drawMarks(i, j, z) {
   const A = st.arrows.find((r) => r[0] === i && r[1] === j);
-  if (A) onTop(i, j, z, A[2], [[-0.3, -0.1], [0.05, -0.1], [0.05, -0.24], [0.36, 0], [0.05, 0.24], [0.05, 0.1], [-0.3, 0.1]], '#0d0d16');
+  if (A) {
+    // ふつう=黒、登り=ピンク（先に壁の印）、降り=水色（あとに壁の印）
+    const kind = A[3] || 0;
+    const col = kind === 1 ? COL.pink : kind === 2 ? COL.cyan : '#0d0d16';
+    onTop(i, j, z, A[2], [[-0.3, -0.1], [0.05, -0.1], [0.05, -0.24], [0.36, 0], [0.05, 0.24], [0.05, 0.1], [-0.3, 0.1]], col);
+    if (kind === 1) onTop(i, j, z, A[2], [[0.42, -0.3], [0.5, -0.3], [0.5, 0.3], [0.42, 0.3]], col);
+    if (kind === 2) onTop(i, j, z, A[2], [[-0.5, -0.3], [-0.42, -0.3], [-0.42, 0.3], [-0.5, 0.3]], col);
+  }
   if (st.goal[0] === i && st.goal[1] === j) {
     const ring = (r, rev) => { const a = []; for (let k = 0; k < 24; k++) { const t = (rev ? -k : k) / 24 * Math.PI * 2; a.push([Math.cos(t) * r, Math.sin(t) * r]); } return a; };
     onTop(i, j, z, 0, ring(0.34), '#fff');
