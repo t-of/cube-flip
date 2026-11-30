@@ -1,13 +1,15 @@
-// 最短手数の探索（開発用。アプリ本体からは読まない）。全ステージは立方体（全マス高さ 4）から始まる。
-// 状態は「高さ h ＋ 印の位置と向き」。
-//   node tools/solve.mjs                    全組・全ステージの最短手数と、印の必要性を出す
+// 最短手数の探索と難しさの指標（開発用。アプリ本体からは読まない）。箱は a×b×c、始めは立方体か h0。
+// 状態は「高さ h ＋ 印の位置と向き」（印は高さだけで決まるので、数え上げるときは h だけを見る）。
+//   node tools/solve.mjs                    全組・全ステージの最短手数・印の必要性・難しさの指標（spec §3）を出す
 //   node tools/solve.mjs count              さらに「最短手数以内の手順の数」も数える（重い）
-//   node tools/solve.mjs gen N SEED 3,5,7 [試行回数 最少印数 最多印数]   n×n×n の候補を探して stages の素を出す
+//   node tools/solve.mjs gen 3x3x4 SEED 4,5,7 [試行回数 最少印数 最多印数 cube|rand uniq]
+//       箱 a×b×c の候補を探して stages の素を出す。rand は始めの形がランダムな平面分割（h0 つきで出る）。
+//       uniq は「d 手で解ける形が 1 つだけ」のものに絞る。
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const CF = require('../logic.js');
-let N = 3, C = 3;
-const useSize = (n) => { CF.setSize(n); N = n; C = n; };
+let A = 3, B = 3, C = 3;
+const useSize = (a, b = a, c = a) => { CF.setSize(a, b, c); A = a; B = b; C = c; };
 
 // 立方体から maxD 手以内で、歩いてゴールできる最短手数（なければ -1）
 function solveState(s0, maxD) {
@@ -70,8 +72,63 @@ function count(st, maxD) {
   return { seqs, boards: boards.size };
 }
 
+// 全部の状態を数え上げて、難しさの指標を出す（spec §3）
+function analyze(st) {
+  const s0 = CF.init(st);
+  const id = new Map([[s0.h.join(''), 0]]), states = [s0], dist = [0], adj = [];
+  for (let x = 0; x < states.length; x++) {
+    adj[x] = [];
+    for (const m of CF.moves(states[x].h)) {
+      const g = CF.apply(states[x], m), k = g.h.join('');
+      if (!id.has(k)) { id.set(k, states.length); states.push(g); dist.push(dist[x] + 1); }
+      adj[x].push(id.get(k));
+    }
+  }
+  const n = states.length;
+  const wk = states.map((s) => CF.walk(s));
+  const ok = wk.map((w) => w.ok), steps = wk.map((w) => w.path.length - 1);
+  let d = Infinity, W = 0;
+  for (let x = 0; x < n; x++) if (ok[x]) { W++; d = Math.min(d, dist[x]); }
+  if (d === Infinity) return { d: -1, W: 0, states: n };
+  const atD = [];
+  for (let x = 0; x < n; x++) if (ok[x] && dist[x] === d) atD.push(x);
+  // 当てずっぽう率: 押せる手から一様に選び、3d 手のあいだに一度でも解ける形に着く確率
+  let p = new Array(n).fill(0), hit = 0;
+  p[0] = 1;
+  for (let t = 0; t < 3 * d; t++) {
+    const q = new Array(n).fill(0);
+    for (let x = 0; x < n; x++) {
+      if (!p[x]) continue;
+      const w = p[x] / adj[x].length;
+      for (const y of adj[x]) { if (ok[y]) hit += w; else q[y] += w; }
+    }
+    p = q;
+  }
+  // 惜しい形: d 手以内で、解の道の半分以上を歩けたのに解けない
+  const L = Math.min(...atD.map((x) => steps[x]));
+  let near = 0;
+  for (let x = 0; x < n; x++) if (!ok[x] && dist[x] <= d && steps[x] * 2 >= L) near++;
+  // 欲ばり: 毎手、歩ける長さが一番延びる手を選ぶ（同点は全部試す）。3d 手以内に解けるか
+  let cur = new Set([0]), greedy = false;
+  for (let t = 0; t < 3 * d && !greedy && cur.size; t++) {
+    const nx = new Set();
+    for (const x of cur) {
+      const best = Math.max(...adj[x].map((y) => steps[y]));
+      for (const y of adj[x]) if (steps[y] === best) { if (ok[y]) greedy = true; nx.add(y); }
+    }
+    cur = nx;
+  }
+  // 逆を向かせる印: 解けた形で、向きが始めと逆の印（ゴール以外）
+  const sol = states[atD[0]];
+  const rev = sol.marks.filter((k, x) => k.t !== 'goal' && k.d !== s0.marks[x].d).length;
+  return { d, W, states: n, U: atD.length, guess: hit, near, greedy, rev };
+}
+const pct = (x) => (x * 100 < 10 ? (x * 100).toFixed(2) : (x * 100).toFixed(1)) + '%';
+
 if (process.argv[2] === 'gen') {
-  useSize(Number(process.argv[3] || 3));
+  const dm = (process.argv[3] || '3x3x3').split('x').map(Number);
+  useSize(dm[0], dm[1], dm[2]);
+  const rand = process.argv[9] === 'rand', uniq = process.argv[10] === 'uniq';
   let sd = Number(process.argv[4] || 1) >>> 0;
   const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296);
   const ri = (n) => Math.floor(rnd() * n);
@@ -82,8 +139,14 @@ if (process.argv[2] === 'gen') {
   for (let t = 0; t < tries && want.some((w) => !found[w]); t++) {
     const w = want[ri(want.length)];
     if (found[w]) continue;
-    // 立方体から w 手ほど裏返した形を目標にする
-    let s = { h: new Array(N * N).fill(C), marks: [] };
+    // 始めの形（立方体、またはランダムな平面分割）から w 手ほど裏返した形を目標にする
+    let s = { h: new Array(A * B).fill(C), marks: [] };
+    if (rand) {
+      const k = 8 + ri(60);
+      for (let n = 0; n < k; n++) { const ms = CF.moves(s.h); s = CF.apply(s, ms[ri(ms.length)]); }
+    }
+    const H0 = s.h.slice();
+    if (rand && H0.every((v) => v === H0[0])) continue;   // 平らな形は立方体と変わらない
     const seq = [];
     for (let n = 0; n < w; n++) {
       const ms = CF.moves(s.h).filter((m) => !seq.length || !(m.i === seq[seq.length - 1].i && m.j === seq[seq.length - 1].j));
@@ -94,66 +157,70 @@ if (process.argv[2] === 'gen') {
     if (seq.length < w) continue;
     // 目標の形の上を歩いて、曲がる・登る・降りるところに印を置く
     const H = s.h;
-    let i = ri(N), j = ri(N), d = ri(4);
-    const marks = [{ t: 'start', f: [0, i, j, H[i * N + j]], d }];
+    let i = ri(A), j = ri(B), d = ri(4);
+    const marks = [{ t: 'start', f: [0, i, j, H[i * B + j]], d }];
     const seenC = new Set([i + ',' + j]);
     const len = 2 + ri(6);
     let ok = true;
     for (let n = 0; n < len && ok; n++) {
       const dirs = [0, 1, 2, 3].filter((e) => {
         const ni = i + CF.DI[e], nj = j + CF.DJ[e];
-        return ni >= 0 && nj >= 0 && ni < N && nj < N && !seenC.has(ni + ',' + nj) && Math.abs(H[ni * N + nj] - H[i * N + j]) <= 1;
+        return ni >= 0 && nj >= 0 && ni < A && nj < B && !seenC.has(ni + ',' + nj) && Math.abs(H[ni * B + nj] - H[i * B + j]) <= 1;
       });
       let e = d;
       if (n === 0) { if (!dirs.includes(d)) { ok = false; break; } }
       else {
         if (!dirs.length) { ok = false; break; }
         e = rnd() < 0.5 && dirs.includes(d) ? d : dirs[ri(dirs.length)];
-        if (e !== d) marks.push({ t: 'turn', f: [0, i, j, H[i * N + j]], d: e });
+        if (e !== d) marks.push({ t: 'turn', f: [0, i, j, H[i * B + j]], d: e });
         d = e;
       }
-      const df = H[(i + CF.DI[d]) * N + j + CF.DJ[d]] - H[i * N + j];
+      const df = H[(i + CF.DI[d]) * B + j + CF.DJ[d]] - H[i * B + j];
       if (df) { const f = CF.wallFace(H, i, j, d, df); if (!f) { ok = false; break; } marks.push({ t: 'wall', f, d: df }); }
       i += CF.DI[d]; j += CF.DJ[d]; seenC.add(i + ',' + j);
     }
-    if (!ok || !marks.some((k) => k.t === 'wall') || marks.length > maxM + 2 || marks.length < minM + 2) continue;
+    if (!ok || !marks.some((k) => k.t === 'wall') || marks.length > maxM + 1 || marks.length < minM + 1) continue;
     if (marks.some((k) => k.t === 'turn' && k.f[1] === i && k.f[2] === j)) continue;
-    marks.push({ t: 'goal', f: [0, i, j, H[i * N + j]], d: 0 });
-    // 手をさかのぼって、立方体のときの印の位置にする
+    marks.push({ t: 'goal', f: [0, i, j, H[i * B + j]], d: 0 });
+    // 手をさかのぼって、始めの形のときの印の位置にする
     let back = { h: H, marks };
     for (let n = seq.length - 1; n >= 0; n--) back = CF.apply(back, CF.inverse(seq[n]));
-    const st = { turns: [], walls: [] };
+    const st = rand ? { h0: H0, turns: [], walls: [] } : { turns: [], walls: [] };
     let bad = false;
     for (const k of back.marks) {
       if (k.t === 'start') st.start = [k.f[1], k.f[2], k.d];
       else if (k.t === 'goal') st.goal = [k.f[1], k.f[2]];
       else if (k.t === 'turn') st.turns.push([k.f[1], k.f[2], k.d]);
-      else if (k.f[1] !== N) bad = true;
-      else st.walls.push([k.f[0] === 1 ? 'p' : 'c', k.f[2], k.f[3], k.d === 1 ? 'up' : 'down']);
+      else if (!rand && k.f[1] !== (k.f[0] === 1 ? A : B)) bad = true;
+      else st.walls.push([k.f[0] === 1 ? 'p' : 'c', k.f[2], k.f[3], k.d === 1 ? 'up' : 'down', ...(rand ? [k.f[1]] : [])]);
     }
-    if (bad || back.marks.some((k) => k.f[0] === 0 && k.f[3] !== C)) continue;
+    if (bad || (!rand && back.marks.some((k) => k.f[0] === 0 && k.f[3] !== C))) continue;
     const m = solve(st, w);
     if (process.env.DBG) console.log(w, m, JSON.stringify(st));
     if (m !== w) continue;
     const cnt = (x) => x.turns.length + x.walls.length;
     if (found[w] && cnt(found[w]) <= cnt(st)) continue;
     if (!allNeeded(st, m) || !wallsNeeded(st, m)) continue;
+    if (uniq && analyze(st).U !== 1) continue;
     found[w] = st;
     console.log(w, JSON.stringify(st));
   }
 } else {
   const withCount = process.argv[2] === 'count';
   let bad = 0;
+  console.log('組 面  最短 best 状態 解ける形 当て率   惜しい 欲ばり 逆印 解d 印 全印必要 壁必須');
   for (const [name, set] of Object.entries(CF.SETS)) {
-    useSize(set.n);
+    useSize(...CF.dims(set));
     set.stages.forEach((st, n) => {
       const d = solve(st);
       const ok = d > 0 && allNeeded(st, d), wn = wallsNeeded(st, d);
       if (d !== st.best) bad++;
       const nm = (st.turns || []).length + (st.walls || []).length;
+      const a = analyze(st);
+      if (a.d !== d) bad++;
       let extra = '';
       if (withCount) { const c = count(st, d); extra = ` 解の手順 ${c.seqs} 通り・解ける盤面 ${c.boards} 個`; }
-      console.log(`[${name}] ステージ${n + 1}: 最短 ${d} 手（best ${st.best}）${d === st.best ? '' : ' 不一致'} 印 ${nm} 全印必要=${ok} 壁の印必須=${wn}${extra}`);
+      console.log(`${name.padEnd(3)} ${String(n + 1).padStart(2)} ${String(d).padStart(4)} ${String(st.best).padStart(4)}${d === st.best ? '' : '!'} ${String(a.states).padStart(5)} ${String(a.W).padStart(6)} ${pct(a.guess).padStart(7)} ${String(a.near).padStart(6)} ${(a.greedy ? '解ける' : '解けない').padEnd(5)} ${String(a.rev).padStart(3)} ${String(a.U).padStart(4)} ${String(nm).padStart(2)} ${ok} ${wn}${extra}`);
     });
   }
   if (bad) process.exitCode = 1;

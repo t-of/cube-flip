@@ -28,7 +28,7 @@ function setAudioSession(soundOn) {
 // ---- ここからアプリ本体 ----
 
 const { DI, DJ } = CF;
-let N = 3, C = 3;                // 今の組の大きさ（setName を選ぶと変わる）
+let A = 3, B = 3, C = 3;          // 今の組の箱の大きさ（setName を選ぶと変わる）
 const COL = { bg: '#0d0d16', top: '#F5C73B', pink: '#E8337A', cyan: '#35E0DD', line: '#000' };
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -62,8 +62,8 @@ function loadStage(n) {
 function chooseSet(name) {
   if (mode === 'walking' || anim) return;
   setName = name;
-  CF.setSize(CF.SETS[name].n);
-  N = CF.N; C = CF.C;
+  CF.setSize(...CF.dims(CF.SETS[name]));
+  A = CF.A; B = CF.B; C = CF.C;
   document.querySelectorAll('#sets button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === name)));
   st = null;
   resize();
@@ -87,8 +87,9 @@ function resize() {
   cv.width = Math.round(r.width * d);
   cv.height = Math.round(r.height * d);
   const pad = 0.3;
-  const s = Math.min(r.width / (2 * N * K + pad * 2), r.height / (N + C + pad * 2));
-  view = { s: s * d, ox: cv.width / 2, oy: (cv.height + (N - C) * s * d) / 2 };
+  const s = Math.min(r.width / ((A + B) * K + pad * 2), r.height / ((A + B) / 2 + C + pad * 2));
+  // 箱の外形（x: -A*K〜B*K、y: -C〜(A+B)/2）の真ん中を画面の真ん中に置く
+  view = { s: s * d, ox: cv.width / 2 - (B - A) * K / 2 * s * d, oy: cv.height / 2 - ((A + B) / 2 - C) / 2 * s * d };
   draw();
 }
 window.addEventListener('resize', resize);
@@ -185,14 +186,14 @@ function charPose() {
     // 盤の外へ 1 歩はみ出し、そのあと落ちる
     const a = p[p.length - 1], o = Math.min(el - (p.length - 1), 1);
     const q = Math.max((el - p.length) * STEP / FALL, 0);
-    return { z: h[a.i * N + a.j], i: a.i + DI[a.d] * o, j: a.j + DJ[a.d] * o, d: a.d, owner: [a.i, a.j], fall: q };
+    return { z: h[a.i * B + a.j], i: a.i + DI[a.d] * o, j: a.j + DJ[a.d] * o, d: a.d, owner: [a.i, a.j], fall: q };
   }
   const t = Math.min(el, p.length - 1);
   const k = Math.min(Math.floor(t), p.length - 1);
   const a = p[k], b = p[Math.min(k + 1, p.length - 1)];
   const f = k === p.length - 1 ? 0 : t - k;
   const d = a.d;
-  const za = h[a.i * N + a.j], zb = h[b.i * N + b.j];
+  const za = h[a.i * B + a.j], zb = h[b.i * B + b.j];
   return { z: za + (zb - za) * f, i: a.i + (b.i - a.i) * f, j: a.j + (b.j - a.j) * f, d, owner: DI[d] + DJ[d] > 0 && f > 0 ? [b.i, b.j] : [a.i, a.j] };
 }
 
@@ -201,19 +202,17 @@ function draw() {
   ctx.fillStyle = COL.bg;
   ctx.fillRect(0, 0, cv.width, cv.height);
   // 奥の 2 枚の壁
-  for (let a = 0; a < N; a++) {
-    for (let z = 0; z < C; z++) {
-      face3([[0, a, z], [0, a + 1, z], [0, a + 1, z + 1], [0, a, z + 1]], COL.pink);
-      face3([[a, 0, z], [a + 1, 0, z], [a + 1, 0, z + 1], [a, 0, z + 1]], COL.cyan);
-    }
+  for (let z = 0; z < C; z++) {
+    for (let a = 0; a < B; a++) face3([[0, a, z], [0, a + 1, z], [0, a + 1, z + 1], [0, a, z + 1]], COL.pink);
+    for (let a = 0; a < A; a++) face3([[a, 0, z], [a + 1, 0, z], [a + 1, 0, z + 1], [a, 0, z + 1]], COL.cyan);
   }
   drawMarksAt(null);
   const pose = charPose();
-  for (let sum = 0; sum <= 2 * N - 2; sum++) {
-    for (let i = 0; i < N; i++) {
+  for (let sum = 0; sum <= A + B - 2; sum++) {
+    for (let i = 0; i < A; i++) {
       const j = sum - i;
-      if (j < 0 || j >= N) continue;
-      const v = h[i * N + j];
+      if (j < 0 || j >= B) continue;
+      const v = h[i * B + j];
       for (let z = 0; z < v; z++) {
         face3([[i + 1, j, z], [i + 1, j + 1, z], [i + 1, j + 1, z + 1], [i + 1, j, z + 1]], COL.pink);
         face3([[i, j + 1, z], [i + 1, j + 1, z], [i + 1, j + 1, z + 1], [i, j + 1, z + 1]], COL.cyan);
@@ -247,7 +246,7 @@ function drawFlip() {
   const { m, t0, prev, moved } = anim;
   const t = Math.min((performance.now() - t0) / FLIP, 1);
   const e = t * t * (3 - 2 * t);
-  const H = h[m.i * N + m.j];                 // 裏返したあとの高さ
+  const H = h[m.i * B + m.j];                 // 裏返したあとの高さ
   const P = m.kind === 'remove' ? [m.i + 1, m.j + 1, H + 1] : [m.i, m.j, H - 1];
   const x = X(P[0], P[1]), y = Y(P[0], P[1], P[2]), s = view.s;
   const v = (a, b) => [x + a * s, y + b * s];
@@ -309,7 +308,7 @@ cv.addEventListener('pointerdown', (e) => {
   const tx = (e.clientX - r.left) * d, ty = (e.clientY - r.top) * d;
   let best = null, bd = 0.8 * view.s;
   for (const m of CF.moves(h)) {
-    const v = h[m.i * N + m.j];
+    const v = h[m.i * B + m.j];
     const P = m.kind === 'remove' ? [m.i + 1, m.j + 1, v] : [m.i, m.j, v];
     const dd = Math.hypot(X(P[0], P[1]) - tx, Y(P[0], P[1], P[2]) - ty);
     if (dd < bd) { bd = dd; best = m; }
