@@ -177,8 +177,9 @@ function drawMark(k, open) {
   } else if (ty === 0 && k.t === 'rturn') {
     RTURN[k.d].forEach((pts) => onTop(a, b, c, 0, pts, DARK));
   } else if (ty === 0 && k.t === 'spring') {
-    onTop(a, b, c, k.d, CHEVRON, DARK);
-    onTop(a, b, c, k.d, CHEVRON.map(([x, y]) => [x + 0.26, y]), DARK);
+    const pk = press && press.i === a && press.j === b ? 1 - 0.35 * press.q : 1;
+    onTop(a, b, c, k.d, CHEVRON.map(([x, y]) => [x * pk, y * pk]), DARK);
+    onTop(a, b, c, k.d, CHEVRON.map(([x, y]) => [(x + 0.26) * pk, y * pk]), DARK);
   } else if (ty === 0) {
     onTop(a, b, c, k.d, ARROW, DARK);
   } else {
@@ -221,11 +222,15 @@ function drawMarksAt(cell) {
 }
 
 // 画面上の (x, y) に立つキャラ。向き d は i, j の向き
-function drawChar(x, y, d) {
+function drawChar(x, y, d, sy = 1, noShadow = false) {
   const s = view.s;
+  ctx.save();
+  if (sy !== 1) { ctx.translate(x, y); ctx.scale(1 + (1 - sy) * 0.5, sy); ctx.translate(-x, -y); }
   // 影
-  ctx.fillStyle = 'rgba(0,0,0,.35)';
-  ctx.beginPath(); ctx.ellipse(x, y, s * 0.26, s * 0.13, 0, 0, 7); ctx.fill();
+  if (!noShadow) {
+    ctx.fillStyle = 'rgba(0,0,0,.35)';
+    ctx.beginPath(); ctx.ellipse(x, y, s * 0.26, s * 0.13, 0, 0, 7); ctx.fill();
+  }
   // 体
   ctx.lineWidth = Math.max(1, s * 0.035); ctx.strokeStyle = COL.line;
   ctx.fillStyle = '#fff';
@@ -240,12 +245,23 @@ function drawChar(x, y, d) {
   ctx.lineTo(cx - uy * s * 0.1, cy + ux * s * 0.06);
   ctx.lineTo(cx + uy * s * 0.1, cy - ux * s * 0.06);
   ctx.closePath(); ctx.fill();
+  ctx.restore();
 }
 
 const startIdx = () => marks.findIndex((k) => k.t === 'start');
 
+// ばねの跳び: 0.1 秒のため、そのあと放物線。sy はキャラの縦の縮み、press はばねの印の縮み
+const JUMP = 2, CROUCH = 1 / 6 / JUMP * 1;   // JUMP は STEP 単位（0.6 秒）。CROUCH は全体のうちの割合（0.1 秒）
+const LAND = 1 / 3;                          // 着地でつぶれる長さ（STEP 単位、0.1 秒）
+function jumpPhase(f) {
+  if (f < CROUCH) { const c = Math.sin(f / CROUCH * Math.PI); return { u: 0, sy: 1 - 0.3 * c, press: c }; }
+  return { u: (f - CROUCH) / (1 - CROUCH), sy: 1, press: 0 };
+}
+let press = null;   // 縮んで見えるばねの印 { i, j, q }
+
 // 歩いているキャラの位置と向き
 function charPose() {
+  press = null;
   if (!walker) {
     const sm = marks.find((k) => k.t === 'start');
     return { i: sm.f[1], j: sm.f[2], d: sm.d, z: sm.f[3], owner: [sm.f[1], sm.f[2]] };
@@ -255,10 +271,16 @@ function charPose() {
   const T = walker.T, last = p.length - 1;
   if (walker.out && el > T[last]) {
     // 盤の外へ 1 歩（ばねなら 2 歩）はみ出し、そのあと落ちる。ばねからは弧を描く
-    const a = p[last], sp = a.spring, o = Math.min(el - T[last], 1) * (sp ? 2 : 1);
-    const q = Math.max((el - T[last] - 1) * STEP / FALL, 0);
-    const lift = sp ? Math.sin(Math.min(el - T[last], 1) * Math.PI) * 1.2 : 0;
-    return { z: h[a.i * B + a.j] + lift, i: a.i + DI[a.d] * o, j: a.j + DJ[a.d] * o, d: a.d, owner: [a.i, a.j], fall: q };
+    const a = p[last], sp = a.spring, dur = sp ? JUMP : 1, e = el - T[last];
+    const q = Math.max((e - dur) * STEP / FALL, 0);
+    if (!sp) {
+      const o = Math.min(e, 1);
+      return { z: h[a.i * B + a.j], i: a.i + DI[a.d] * o, j: a.j + DJ[a.d] * o, d: a.d, owner: [a.i, a.j], fall: q };
+    }
+    const ph = jumpPhase(Math.min(e / dur, 1));
+    if (ph.press) press = { i: a.i, j: a.j, q: ph.press };
+    const o = ph.u * 2, air = ph.u > 0 && q === 0;
+    return { z: h[a.i * B + a.j] + 4 * ph.u * (1 - ph.u) * 1.6, i: a.i + DI[a.d] * o, j: a.j + DJ[a.d] * o, d: a.d, owner: [a.i, a.j], fall: q, sy: ph.sy, air };
   }
   const t = Math.min(el, T[last]);
   let k = 0;
@@ -267,9 +289,21 @@ function charPose() {
   const f = k === last ? 0 : (t - T[k]) / (T[k + 1] - T[k]);
   const d = a.d;
   const za = h[a.i * B + a.j], zb = h[b.i * B + b.j];
-  // とんでいるあいだは放物線（高い方の端から 1.2 段ぶん上へ）
-  const lift = k < last && b.jump ? 4 * f * (1 - f) * 1.2 : 0;
-  return { z: za + (zb - za) * f + lift, i: a.i + (b.i - a.i) * f, j: a.j + (b.j - a.j) * f, d, owner: DI[d] + DJ[d] > 0 && f > 0 ? [b.i, b.j] : [a.i, a.j] };
+  const owner = DI[d] + DJ[d] > 0 && f > 0 ? [b.i, b.j] : [a.i, a.j];
+  if (k < last && b.jump) {
+    // 跳ぶ: ため → 放物線。頂点は、とばすマスと両端のどれより 1.4 段以上上
+    const mi = a.i + DI[d], mj = a.j + DJ[d];
+    const zm = mi >= 0 && mi < A && mj >= 0 && mj < B ? h[mi * B + mj] : 0;
+    const top = Math.max(za, zb, zm) + 1.4;
+    const ph = jumpPhase(f), u = ph.u;
+    if (ph.press) press = { i: a.i, j: a.j, q: ph.press };
+    const zl = za + (zb - za) * u;
+    return { z: zl + 4 * u * (1 - u) * (top - (za + zb) / 2), i: a.i + (b.i - a.i) * u, j: a.j + (b.j - a.j) * u, d, owner, sy: ph.sy, air: u > 0 };
+  }
+  // ばねの着地で、少しつぶれて戻る
+  let sy = 1;
+  if (a.jump && t - T[k] < LAND) sy = 1 - 0.25 * Math.sin((t - T[k]) / LAND * Math.PI);
+  return { z: za + (zb - za) * f, i: a.i + (b.i - a.i) * f, j: a.j + (b.j - a.j) * f, d, owner, sy };
 }
 
 function draw() {
@@ -298,10 +332,20 @@ function draw() {
       face3([[i, j, v], [i + 1, j, v], [i + 1, j + 1, v], [i, j + 1, v]], COL.top);
       drawMarksAt([i, j]);
       if (CF.isPinned(i, j)) drawPin(i, j, v);
-      if (!pose.fall && pose.owner[0] === i && pose.owner[1] === j && !(anim && !walker && anim.moved.has(startIdx()))) {
-        drawChar(X(pose.i + 0.5, pose.j + 0.5), Y(pose.i + 0.5, pose.j + 0.5, pose.z), pose.d);
+      if (!pose.fall && !pose.air && pose.owner[0] === i && pose.owner[1] === j && !(anim && !walker && anim.moved.has(startIdx()))) {
+        drawChar(X(pose.i + 0.5, pose.j + 0.5), Y(pose.i + 0.5, pose.j + 0.5, pose.z), pose.d, pose.sy);
       }
     }
+  }
+  if (pose.air && !pose.fall) {
+    // 跳んでいるあいだは盤の一番手前。真下の面に影を落とす
+    const gi = Math.floor(pose.i + 0.5), gj = Math.floor(pose.j + 0.5);
+    if (gi >= 0 && gi < A && gj >= 0 && gj < B) {
+      const gz = h[gi * B + gj], k = 1 / (1 + (pose.z - gz) * 0.25);
+      ctx.fillStyle = 'rgba(0,0,0,.3)';
+      ctx.beginPath(); ctx.ellipse(X(pose.i + 0.5, pose.j + 0.5), Y(pose.i + 0.5, pose.j + 0.5, gz), view.s * 0.26 * k, view.s * 0.13 * k, 0, 0, 7); ctx.fill();
+    }
+    drawChar(X(pose.i + 0.5, pose.j + 0.5), Y(pose.i + 0.5, pose.j + 0.5, pose.z), pose.d, pose.sy, true);
   }
   if (pose.fall) {
     const q = Math.min(pose.fall, 1), x = X(pose.i + 0.5, pose.j + 0.5), y = Y(pose.i + 0.5, pose.j + 0.5, pose.z) + q * q * view.s * 8;
@@ -413,9 +457,9 @@ $('go').addEventListener('click', () => {
   if (mode === 'cleared') return loadStage(stageNo + 1 < stages().length ? stageNo + 1 : 0);
   if (mode !== 'edit' || anim) return;
   const w = CF.walk({ h, marks });
-  // T[n] は n 番目の着地の時刻（STEP 単位）。とぶ区間は 4/3 STEP（0.4 秒）
+  // T[n] は n 番目の着地の時刻（STEP 単位）。とぶ区間は 2 STEP（0.6 秒）
   const T = [0];
-  w.path.forEach((p, n) => { if (n) T.push(T[n - 1] + (p.jump ? 4 / 3 : 1)); });
+  w.path.forEach((p, n) => { if (n) T.push(T[n - 1] + (p.jump ? JUMP : 1)); });
   walker = { path: w.path, ok: w.ok, out: w.why === 'out', t0: performance.now(), T };
   mode = 'walking';
   ui();
