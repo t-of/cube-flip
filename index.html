@@ -56,7 +56,7 @@
         </details>
         <div class="lab__row"><button class="btn btn--main" id="labMake">作る</button><span id="labMsg" role="status"></span></div>
       </section>
-      <div class="info"><span id="stageNo"></span><span id="count"></span></div>
+      <div class="info"><span class="info__no"><button class="icon" id="listOpen" aria-label="ステージ一覧"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z"/></svg></button><span id="stageNo"></span></span><span id="count"></span></div>
       <div class="board" id="board"><canvas id="cv"></canvas></div>
       <div class="ctrl">
         <button class="btn btn--main" id="go">出発</button>
@@ -70,8 +70,13 @@
       </section>
     </section>
 
+    <div class="list" id="list" role="dialog" aria-label="ステージ一覧" hidden>
+      <div class="list__bar"><button class="icon" id="listClose" aria-label="戻る"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M15 4l-8 8 8 8"/></svg></button></div>
+      <div class="list__body" id="listBody"></div>
+    </div>
+
     <footer class="credit">
-      <a href="/">T.OF...</a> のアプリ ・ <a href="https://t-of.github.io/contact/">問い合わせ</a> ・ <span class="ver">v17</span>
+      <a href="/">T.OF...</a> のアプリ ・ <a href="https://t-of.github.io/contact/">問い合わせ</a> ・ <span class="ver">v18</span>
     </footer>
   </main>
 

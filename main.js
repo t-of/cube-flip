@@ -32,8 +32,8 @@ let A = 3, B = 3, C = 3;          // 今の組の箱の大きさ（setName を�
 const COL = { bg: '#0d0d16', top: '#F5C73B', pink: '#E8337A', cyan: '#35E0DD', line: '#000' };
 const BALL = ['#fff', '#8E6BFF'];   // ボールの色（1 つ目は今までのキャラの白）
 const REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)');   // 動きを減らす設定
-const cv = document.getElementById('cv');
-const ctx = cv.getContext('2d');
+let cv = document.getElementById('cv');
+let ctx = cv.getContext('2d');   // 一覧のカードを描くときだけ、よそのキャンバスに差し替える
 const $ = (id) => document.getElementById(id);
 const K = Math.sqrt(3) / 2;
 
@@ -88,6 +88,7 @@ function ui() {
   go.textContent = mode === 'failed' ? 'やり直す' : mode === 'cleared' ? (setName === LAB || stageNo + 1 < stages().length ? '次へ' : '最初から') : '出発';
   go.disabled = mode === 'walking' || !!anim;
   if (setName === LAB) labUi();
+  $('listOpen').disabled = mode === 'walking' || !!anim;
   $('undo').disabled = !history.length || mode === 'walking' || mode === 'cleared' || !!anim;
   $('reset').disabled = (!history.length && mode === 'edit') || mode === 'walking' || !!anim;
 }
@@ -491,6 +492,7 @@ function tick() {
     if (performance.now() - walker.t0 >= n * STEP + (walker.ok ? 0 : walker.out ? STEP + FALL : walker.hit ? hitEnd : 150)) {
       mode = walker.ok ? 'cleared' : 'failed';
       if (walker.ok && setName === LAB) labCleared();
+      else if (walker.ok) saveProgress(setName, stageNo, history.length);
       ui(); draw();
       return;
     }
@@ -689,5 +691,92 @@ $('labClear').addEventListener('click', () => {
   if (!labRecs.length || !confirm(`記録 ${labRecs.length}件をすべて消す？`)) return;
   labRecs = []; labSave(); labUi();
 });
+
+// ---- ステージ一覧: 始めの盤面を小さく描いたカードを、組ごとに並べる ----
+// 解いた記録は localStorage 'cube-flip.progress'（{ '組名/面の番号': 最少の手数 }。面の番号は 1 から）
+let progress = load('progress', {});
+function saveProgress(name, n, moves) {
+  const k = `${name}/${n + 1}`;
+  if (progress[k] != null && progress[k] <= moves) return;
+  progress[k] = moves;
+  save('progress', progress);
+}
+const thumbs = new Map();   // 'name/n' → 描いた画像（一度だけ描く）
+const THUMB_W = 240;
+// 遊ぶ画面と同じ draw() で、よそのキャンバスに始めの盤面を描く。グローバルの状態は描いたあと元に戻す
+function thumbOf(name, n) {
+  const key = `${name}/${n}`;
+  if (thumbs.has(key)) return thumbs.get(key);
+  const keep = { cv, ctx, view, A, B, C, st, h, marks, history, mode, anim, walker, shake, press };
+  const pins = keep.st && keep.st.pins;
+  const set = CF.SETS[name];
+  CF.setSize(...CF.dims(set));
+  A = CF.A; B = CF.B; C = CF.C;
+  const s0 = set.stages[n];
+  ({ h, marks } = CF.init(s0));
+  st = s0; mode = 'edit'; anim = null; walker = null; shake = 0; history = [];
+  const pad = 0.3, w = (A + B) * K + pad * 2, hh = (A + B) / 2 + C + pad * 2, d = 1;
+  cv = document.createElement('canvas');
+  cv.width = THUMB_W; cv.height = Math.round(THUMB_W * hh / w);
+  ctx = cv.getContext('2d');
+  const s = cv.width / w;
+  view = { s, ox: cv.width / 2 - (B - A) * K / 2 * s, oy: cv.height / 2 - ((A + B) / 2 - C) / 2 * s };
+  let url = '';
+  try { draw(); url = cv.toDataURL(); } finally {
+    ({ cv, ctx, view, A, B, C, st, h, marks, history, mode, anim, walker, shake, press } = keep);
+    CF.setSize(...CF.dims(CF.SETS[setName]));
+    CF.setPins(pins);
+  }
+  thumbs.set(key, { url, w: THUMB_W, h: Math.round(THUMB_W * hh / w) });
+  return thumbs.get(key);
+}
+function listSets() { return [...document.querySelectorAll('#sets button')].filter((b) => b.dataset.set !== LAB).map((b) => ({ name: b.dataset.set, label: b.textContent })); }
+let listBuilt = false;
+function buildList() {
+  const root = $('listBody');
+  for (const { name, label } of listSets()) {
+    const sec = document.createElement('section');
+    const hd = document.createElement('h2'); hd.className = 'list__set'; hd.textContent = label;
+    const grid = document.createElement('div'); grid.className = 'list__grid';
+    CF.SETS[name].stages.forEach((s, n) => {
+      const b = document.createElement('button');
+      b.className = 'card'; b.dataset.set = name; b.dataset.n = n;
+      b.setAttribute('aria-label', `${label} ${n + 1} 最短 ${s.best}`);
+      const t = thumbOf(name, n);
+      const img = document.createElement('img'); img.src = t.url; img.width = t.w; img.height = t.h; img.alt = '';
+      const meta = document.createElement('span'); meta.className = 'card__meta';
+      meta.innerHTML = `<b>${n + 1}</b><i>${s.best}</i><em></em>`;
+      b.append(img, meta);
+      grid.append(b);
+    });
+    sec.append(hd, grid); root.append(sec);
+  }
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('.card');
+    if (!b) return;
+    closeList();
+    chooseSet(b.dataset.set);
+    loadStage(+b.dataset.n);
+  });
+  listBuilt = true;
+}
+function openList() {
+  if (mode === 'walking' || anim) return;
+  if (!listBuilt) buildList();
+  document.querySelectorAll('#listBody .card').forEach((b) => {
+    const k = `${b.dataset.set}/${+b.dataset.n + 1}`, m = progress[k];
+    const best = CF.SETS[b.dataset.set].stages[+b.dataset.n].best;
+    b.querySelector('em').textContent = m == null ? '' : m <= best ? '♛' : '✓';
+    b.classList.toggle('card--now', b.dataset.set === setName && +b.dataset.n === stageNo);
+  });
+  $('list').hidden = false;
+  const now = document.querySelector('#listBody .card--now');
+  if (now) now.scrollIntoView({ block: 'center' });
+  $('listClose').focus({ preventScroll: true });
+}
+function closeList() { $('list').hidden = true; $('listOpen').focus({ preventScroll: true }); }
+$('listOpen').addEventListener('click', openList);
+$('listClose').addEventListener('click', closeList);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('list').hidden) closeList(); });
 
 chooseSet('3');
