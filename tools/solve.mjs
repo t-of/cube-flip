@@ -5,6 +5,7 @@
 //   node tools/solve.mjs gen 3x3x4 SEED 4,5,7 [試行回数 最少印数 最多印数 cube|rand uniq]
 //       箱 a×b×c の候補を探して stages の素を出す。rand は始めの形がランダムな平面分割（h0 つきで出る）。
 //       環境変数 ONCE=消える印の数 REVISIT=1（同じマスを通り直す道。消える印を普通にすると解けないものだけ）。
+//       BALLS=2（ボール 2 個。COLORED=1 で色つきゴール）。衝突を避ける面は tools/two.mjs（AVOID=1）。
 //       uniq は「d 手で解ける形が 1 つだけ」のものに絞る。
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
@@ -67,7 +68,7 @@ if (process.argv[2] === 'gen') {
   for (let t = 0; t < tries && want.some((w) => !found[w]); t++) {
     const w = want[ri(want.length)];
     if (found[w]) continue;
-    const o = { rand, nPins, wantSprings, wantR, minT, noWall, nStars, starWall, minM, maxM, uniq, jump2: !!process.env.JUMP2, nOnce: Number(process.env.ONCE || 0), revisit: process.env.REVISIT === '1', dbg: !!process.env.DBG };
+    const o = { rand, nPins, wantSprings, wantR, minT, noWall, nStars, starWall, minM, maxM, uniq, jump2: !!process.env.JUMP2, balls: process.env.BALLS === '2' ? 2 : 1, colored: process.env.COLORED === '1', nOnce: Number(process.env.ONCE || 0), revisit: process.env.REVISIT === '1', dbg: !!process.env.DBG };
     const st = G.attempt(o, rnd, ri, w);
     if (!st) continue;
     if (found[w] && G.cnt(found[w]) <= G.cnt(st)) continue;

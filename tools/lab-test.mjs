@@ -13,6 +13,8 @@ const cases = [
   { box: [3, 3, 4], springs: 1 },
   { box: [3, 3, 3], onces: 1, revisit: true, turns: 3, walls: 1, lo: 2, hi: 5 },
   { box: [3, 3, 4], onces: 2, revisit: true, turns: 3, walls: 1, springs: 1, lo: 4, hi: 7 },
+  { box: [3, 3, 4], balls: 2, goals: 'shared', turns: 3, walls: 1, lo: 3, hi: 5 },
+  { box: [3, 3, 4], balls: 2, goals: 'color', turns: 3, walls: 1, springs: 1, lo: 3, hi: 5 },
   { box: [4, 4, 4], lo: 3, hi: 6 },
   { box: [4, 4, 4], start: 'cube', lo: 4, hi: 7 },
 ];

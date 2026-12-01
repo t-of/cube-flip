@@ -8,7 +8,7 @@
 //   [1, p, j, k]      ピンク。i=p の平面にある、j 列・段 k（高さ k-1〜k）の面（p=0 は奥の壁）
 //   [2, q, i, k]      水色。j=q の平面にある、i 列・段 k の面（q=0 は奥の壁）
 // ひし形はいつも全部見えている。裏返しでは六角形の 3 枚が中心について点対称へ移る。
-// 印（mark）は {t, f, d}（消える印は once: true も持つ。turn・wall・spring・rturn に付く。歩いている間だけ 1 回使うと消え、回す操作には関係しない）。t: start / goal / turn（黄）、wall（ピンク・水色）。
+// 印（mark）は {t, f, d}（消える印は once: true、2 つ目のスタートは b: 1、色つきのゴールは c: ボールの番号も持つ。turn・wall・spring・rturn に付く。歩いている間だけ 1 回使うと消え、回す操作には関係しない）。t: start / goal / turn（黄）、wall（ピンク・水色）。
 //   spring（ばね）は黄のひし形に付く向きつきの印。乗ると向きへ曲がり、隣をとばして 2 マス先へ着地する（高さの差は問わない）。
 //   rturn（右左）は黄のひし形に付く、向きの変わらない印。d=1 は右・-1 は左に、今の進む向きから 90 度曲がる。回っても d は変わらない。
 //   （右＝向き番号を 1 減らす。画面で d が 1 増えると反時計回りなので、右は時計回り）
@@ -67,7 +67,7 @@
     h[m.i * B + m.j] += m.kind === 'place' ? 1 : -1;
     const marks = s.marks.map((k) => {
       const x = ff.from.findIndex((f) => same(f, k.f));
-      return x < 0 ? k : { t: k.t, f: ff.to[x], d: turned(k), ...(k.once ? { once: true } : {}) };
+      return x < 0 ? k : { ...k, f: ff.to[x], d: turned(k) };
     });
     return { h, marks };
   }
@@ -85,7 +85,7 @@
 
   // キャラを歩かせる。path は通ったマス（そこを出るときの向きつき。got はそこに着いて取った星の marks の番号）。ok はゴールに着いたか。
   // 星は、黄ならそのマスに乗ったとき、ピンク・水色ならその壁を登り降りしたときに取れる。全部取るまでゴールは通り過ぎる。
-  function walk(s) {
+  function walk1(s) {
     const { h, marks } = s;
     const sm = marks.find((k) => k.t === 'start'), gm = marks.find((k) => k.t === 'goal');
     const stars = [];
@@ -133,10 +133,99 @@
     }
   }
 
+  // ボールが 2 個のとき（スタートの印が 2 つ。2 つ目は b: 1）。全員が同時に 1 歩ずつ進む（ばねの跳びも 1 歩）。
+  // 衝突（同じ歩で同じマスに入る・入れ替わる）、落ちる・段差で止まる・ループは失敗。跳ぶボールは着地のマスだけで判定する。
+  // ゴールに着いたボールは盤から抜け、全員が抜けたらクリア。ゴールの印の c はボールの番号（なければ誰でもよい）。
+  // 返り値: { ok, why: 'out'|'hit'|'stuck'|'loop'?, who（落ちた・止まったボール）, hit: { kind: 'same'|'swap', a, b, to: [[i,j],[i,j]] }, paths: [ボールごとの path], path: paths[0], steps }
+  //   paths[b][n] は n 歩目に着いたマス（0 は出発）。抜けたボールの最後の項目は exit: true。失敗した歩は入らない。
+  function walkN(s) {
+    const { h, marks } = s;
+    const sms = marks.filter((k) => k.t === 'start'), gms = marks.filter((k) => k.t === 'goal');
+    const n = sms.length;
+    const stars = [];
+    marks.forEach((k, x) => { if (k.t === 'star') stars.push(x); });
+    const left = new Set(stars);
+    const take = (test) => { const got = []; for (const x of left) if (test(marks[x].f)) got.push(x); got.forEach((x) => left.delete(x)); return got; };
+    const onceList = [];
+    marks.forEach((k, x) => { if (k.once) onceList.push(x); });
+    const used = new Set();
+    let um = 0;
+    const burnMark = (x, burn) => { if (marks[x].once) { used.add(x); um += 2 ** onceList.indexOf(x); burn.push(x); } };
+    const bs = sms.map((sm) => ({ i: sm.f[1], j: sm.f[2], d: sm.d, jump: false, done: false }));
+    const paths = bs.map((q) => [{ i: q.i, j: q.j, d: q.d, got: take((f) => f[0] === 0 && f[1] === q.i && f[2] === q.j), burn: [] }]);
+    const fail = (extra) => ({ ok: false, paths, path: paths[0], steps: Math.max(...paths.map((p) => p.length)) - 1, ...extra });
+    const seen = new Set();
+    for (;;) {
+      // 1. 全員の次のマスを決める（落ちる・止まるならそこで失敗）
+      const mv = [];
+      for (let b = 0; b < n; b++) {
+        const q = bs[b];
+        if (q.done) { mv.push(null); continue; }
+        const step = q.jump ? 2 : 1;
+        const ni = q.i + DI[q.d] * step, nj = q.j + DJ[q.d] * step;
+        if (ni < 0 || nj < 0 || ni >= A || nj >= B) return fail({ why: 'out', who: b });
+        let wf = null;
+        const burn = [];
+        if (!q.jump) {
+          const df = h[ni * B + nj] - h[q.i * B + q.j];
+          if (df) {
+            const f = Math.abs(df) === 1 && wallFace(h, q.i, q.j, q.d, df);
+            const wx = f ? marks.findIndex((k, x) => k.t === 'wall' && k.d === df && same(k.f, f) && !used.has(x)) : -1;
+            if (wx < 0) return fail({ why: 'stuck', who: b });
+            burnMark(wx, burn);
+            wf = f;
+          }
+        }
+        mv.push({ ni, nj, wf, burn });
+      }
+      // 2. 衝突
+      if (api.collide !== false) {
+        for (let a = 0; a < n; a++) {
+          for (let b = a + 1; b < n; b++) {
+            if (!mv[a] || !mv[b]) continue;
+            const same1 = mv[a].ni === mv[b].ni && mv[a].nj === mv[b].nj;
+            const swap = mv[a].ni === bs[b].i && mv[a].nj === bs[b].j && mv[b].ni === bs[a].i && mv[b].nj === bs[a].j;
+            if (same1 || swap) return fail({ why: 'hit', hit: { kind: same1 ? 'same' : 'swap', a, b, to: [[mv[a].ni, mv[a].nj], [mv[b].ni, mv[b].nj]] } });
+          }
+        }
+      }
+      // 3. 動く。星を取り、印で曲がり、ゴールに着いたら抜ける
+      for (let b = 0; b < n; b++) {
+        const q = bs[b], m = mv[b];
+        if (!m) continue;
+        q.i = m.ni; q.j = m.nj;
+        const got = take((f) => (f[0] === 0 ? f[1] === q.i && f[2] === q.j : !!m.wf && same(f, m.wf)));
+        const tx = marks.findIndex((k, x) => (k.t === 'turn' || k.t === 'spring' || k.t === 'rturn') && k.f[1] === q.i && k.f[2] === q.j && !used.has(x));
+        const t = tx < 0 ? null : marks[tx];
+        if (t) burnMark(tx, m.burn);
+        if (t) q.d = t.t === 'rturn' ? (q.d + (t.d === 1 ? 3 : 1)) & 3 : t.d;
+        const landed = q.jump;
+        q.jump = !!t && t.t === 'spring';
+        paths[b].push({ i: q.i, j: q.j, d: q.d, got, jump: landed, spring: q.jump, burn: m.burn });
+      }
+      if (!left.size) {
+        bs.forEach((q, b) => {
+          if (q.done || !gms.some((g) => g.f[1] === q.i && g.f[2] === q.j && (g.c == null || g.c === b))) return;
+          q.done = true; paths[b][paths[b].length - 1].exit = true;
+        });
+        if (bs.every((q) => q.done)) return { ok: true, paths, path: paths[0], steps: Math.max(...paths.map((p) => p.length)) - 1 };
+      }
+      const q = bs.map((o) => (o.done ? -1 : ((o.i * B + o.j) * 4 + o.d) * 2 + (o.jump ? 1 : 0))).join(',') + '|' + (stars.length - left.size) + '|' + um;
+      if (seen.has(q)) return fail({ why: 'loop' });
+      seen.add(q);
+    }
+  }
+  function walk(s) {
+    if (s.marks.some((k) => k.b)) return walkN(s);
+    const r = walk1(s);
+    r.paths = [r.path]; r.steps = r.path.length - 1;
+    return r;
+  }
+
   // ステージの初期状態。h0（A*B の高さ。省略すると全部 C の立方体）から始まる。
   // 印の位置は h0 の形のときの位置で書く（上面の印は高さ h0[i][j] の面、ピンク・水色は plane の面）。
   // pins [[i,j]] は釘の列。
-  // start [i,j,向き]、goal [i,j]、turns [[i,j,向き]]、springs [[i,j,向き]]（ばね。turns と同じ書き方）、rturns [[i,j,'R'|'L']]（右に曲がる・左に曲がる）、
+  // start [i,j,向き]、goal [i,j]（ボール 2 個の面は starts [[i,j,向き],[i,j,向き]]、goals [[i,j],[i,j,ボールの番号]]）、turns [[i,j,向き]]、springs [[i,j,向き]]（ばね。turns と同じ書き方）、rturns [[i,j,'R'|'L']]（右に曲がる・左に曲がる）、
   // once { turns, walls, springs, rturns }（各配列の何番目が「1 回使うと消える印」か。歩いている間だけ消え、回すときは普通の印と同じ）
   // stars [[i,j] か ['p'|'c', 列, 段, 平面]]（上面の星か壁の星。平面は walls と同じ）、
   // walls [['p'|'c', 列, 段, 'up'|'down', 平面]]（p は j 列、c は i 列。平面は p なら i=平面、c なら j=平面。
@@ -157,9 +246,11 @@
     const top = (i, j) => [0, i, j, h[i * B + j]];
     const O = st.once || {};
     const on = (key) => (_, x) => (O[key] && O[key].includes(x) ? { once: true } : {});
+    // ボール 1 個は start・goal、2 個は starts・goals（goals の 3 つ目はボールの番号＝色。省くと誰でもよい）
+    const starts = st.starts || [st.start], goals = st.goals || [st.goal];
     const marks = [
-      { t: 'start', f: top(st.start[0], st.start[1]), d: st.start[2] },
-      { t: 'goal', f: top(st.goal[0], st.goal[1]), d: 0 },
+      ...starts.map(([i, j, d], b) => ({ t: 'start', f: top(i, j), d, ...(b ? { b } : {}) })),
+      ...goals.map(([i, j, c]) => ({ t: 'goal', f: top(i, j), d: 0, ...(c != null ? { c } : {}) })),
       ...(st.turns || []).map(([i, j, d], x) => ({ t: 'turn', f: top(i, j), d, ...on('turns')(0, x) })),
       ...(st.springs || []).map(([i, j, d], x) => ({ t: 'spring', f: top(i, j), d, ...on('springs')(0, x) })),
       ...(st.rturns || []).map(([i, j, r], x) => ({ t: 'rturn', f: top(i, j), d: r === 'R' ? 1 : -1, ...on('rturns')(0, x) })),
@@ -257,6 +348,16 @@
       { h0: [4,4,4,4,4,4,4,4,4,4,4,3,3,3,3,0], start: [1,1,1], goal: [0,1], turns: [[3,3,3],[3,2,2],[2,1,2],[3,1,3],[3,0,2],[0,0,1]], walls: [['c',1,4,'up',4],['c',3,1,'up',3],['p',2,2,'down',4],['c',2,3,'up',4],['p',0,4,'up',3]], springs: [[1,3,2]], rturns: [[2,2,'L']], best: 7 },
       { h0: [4,4,4,4,4,4,4,4,4,4,4,3,4,3,3,3], start: [3,2,0], goal: [1,1], turns: [[0,2,0],[1,2,1],[1,3,0],[3,1,1],[3,0,0],[1,0,1]], walls: [['p',2,3,'down',4],['p',3,4,'down',2],['p',1,3,'up',4],['c',3,3,'down',4],['p',0,4,'down',4]], springs: [[2,2,0],[2,3,3]], rturns: [[2,1,'L']], best: 6 },
       { h0: [4,4,4,4,4,4,4,2,4,4,4,0,4,4,2,0], start: [2,3,1], goal: [3,3], turns: [[0,2,1],[1,3,1],[0,0,1],[0,1,0],[2,1,3],[2,0,0],[3,0,1]], walls: [['c',2,2,'up',3],['p',3,4,'down',1],['c',3,4,'up',2],['c',3,3,'down',2],['c',3,2,'down',3]], springs: [[2,2,2],[1,2,1]], rturns: [[0,3,'R'],[1,0,'R']], best: 7 },
+    ] },
+    // ボール 2 個（starts・goals。tools/two.mjs で作った）。前半はゴール 1 つ（2 つとも同じゴールに着く）、後半は色つきゴール（ボールの色のゴールへ）。箱は 3×3×4
+    // 3 面目は、衝突を許せば 3 手で着く（避けるともう 1 手かかる）
+    '2個': { size: [3, 3, 4], stages: [
+      { h0: [4,4,4,4,4,3,4,3,3], starts: [[1,2,3],[0,2,3]], goals: [[1,0]], turns: [[0,0,0]], walls: [['c',1,4,'down',2]], best: 1 },
+      { h0: [4,4,4,4,4,4,4,4,3], starts: [[2,0,2],[1,2,0]], goals: [[0,1]], turns: [[0,0,1],[0,2,1]], walls: [['c',0,4,'down',3]], best: 2 },
+      { h0: [4,3,3,4,3,2,3,2,2], starts: [[0,1,1],[1,2,0]], goals: [[1,1]], turns: [[0,0,0],[2,0,1],[2,1,0]], walls: [['p',0,4,'up',2]], springs: [[0,2,3]], best: 4 },
+      { h0: [4,4,3,4,4,3,4,3,2], starts: [[0,2,3],[2,2,1]], goals: [[1,0,0],[2,0,1]], turns: [[0,0,0]], walls: [['c',0,4,'up',2]], best: 2 },
+      { h0: [4,4,4,4,3,3,2,1,1], starts: [[0,2,0],[2,0,1]], goals: [[0,1,0],[2,2,1]], turns: [[1,2,1],[1,0,2],[0,0,1]], walls: [['c',2,2,'up',1]], best: 3 },
+      { h0: [4,4,4,4,2,1,2,1,1], starts: [[2,0,2],[2,1,1]], goals: [[0,1,0],[1,1,1]], turns: [[0,0,1],[2,2,2],[1,2,3]], walls: [['c',0,4,'down',3]], stars: [['c',0,4,3]], best: 5 },
     ] },
   };
 

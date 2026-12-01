@@ -4,6 +4,7 @@
 //   G.analyze(st)       全部の状態を数え上げて難しさの指標を出す
 //   G.attempt(o, rnd, ri, w)   最短 w 手の面の候補を 1 つ作る（できなければ null）。o は生成の設定（solve.mjs の gen の環境変数と同じ意味）
 //   G.sieve(st, m, o)   候補のふるい（印が全部要る・壁が要る・uniq）
+// ボール 2 個の面は o.balls = 2（色つきゴールは o.colored）。実験の画面では cfg.balls = 2、cfg.goals = 'color'
 (function (root) {
   function create(CF) {
 // 立方体から maxD 手以内で、歩いてゴールできる最短手数（なければ -1）
@@ -95,7 +96,7 @@ function analyze(st) {
   }
   const n = states.length;
   const wk = states.map((s) => CF.walk(s));
-  const ok = wk.map((w) => w.ok), steps = wk.map((w) => w.path.length - 1);
+  const ok = wk.map((w) => w.ok), steps = wk.map((w) => (w.steps != null ? w.steps : w.path.length - 1));
   let d = Infinity, W = 0;
   for (let x = 0; x < n; x++) if (ok[x]) { W++; d = Math.min(d, dist[x]); }
   if (d === Infinity) return { d: -1, W: 0, states: n };
@@ -136,6 +137,7 @@ function analyze(st) {
   // 最短 w 手の面の候補を作る。o: { rand, nPins, wantSprings, wantR, minT, noWall, nStars, starWall, minM, maxM, jump2, dbg, lenSpan, exactT, exactW }
   // rnd() は 0〜1 の乱数、ri(n) は 0〜n-1 の整数。釘の列・始めの形・手・印を作り、最短がちょうど w のものだけを返す
   function attempt(o, rnd, ri, w) {
+    if (o.balls === 2) return attempt2(o, rnd, ri, w);
     const { A, B, C } = CF;
     const { rand, nPins, wantSprings, wantR, minT, noWall, nStars, starWall, minM, maxM } = o;
     let nSprings = 0, nR = 0, nT = 0;
@@ -268,6 +270,180 @@ function analyze(st) {
     return st;
   }
 
+  // ---- ボール 2 個の面（o.balls === 2）。o.colored なら色つきゴール 2 つ、そうでなければ共通のゴール 1 つ ----
+  // 釘・始めの形・目標の形を作る（attempt と同じ順で乱数を使う）。{ H0, H, seq, pins } か null
+  function form(o, rnd, ri, w) {
+    const { A, B, C } = CF;
+    const pins = [];
+    while (pins.length < o.nPins) { const c = [ri(A), ri(B)]; if (!pins.some((q) => q[0] === c[0] && q[1] === c[1])) pins.push(c); }
+    CF.setPins(pins);
+    let s = { h: new Array(A * B).fill(C), marks: [] };
+    if (o.rand) {
+      const k = 8 + ri(60);
+      for (let n = 0; n < k; n++) { const ms = CF.moves(s.h); if (!ms.length) break; s = CF.apply(s, ms[ri(ms.length)]); }
+    }
+    const H0 = s.h.slice();
+    if (o.rand && H0.every((v) => v === H0[0])) return null;
+    const seq = [];
+    for (let n = 0; n < w; n++) {
+      const ms = CF.moves(s.h).filter((m) => !seq.length || !(m.i === seq[seq.length - 1].i && m.j === seq[seq.length - 1].j));
+      if (!ms.length) break;
+      const m = ms[ri(ms.length)];
+      seq.push(m); s = CF.apply(s, m);
+    }
+    if (seq.length < w) return null;
+    return { H0, H: s.h, seq, pins };
+  }
+
+  // 目標の形 H の上に、ボール 1 個ぶんの道を敷いて印を足す（revisit・消える印はなし）。
+  // P: { b: ボールの番号, len: 歩数, taken: 先の道のマス（ここには印を足さず、まっすぐ通る）, marked: 先の道の印があるマス（キー → 印）, goalKey: 先のゴールのマス, merge: 先の道に合流して終わる }
+  // cn: 印の数（ボール 2 個で共有）。返り値は { i, j, cand, cells, merged } か null
+  function lay(o, rnd, ri, H, marks, cn, P) {
+    const { A, B } = CF;
+    const ky = (a, b) => a + ',' + b;
+    let i = ri(A), j = ri(B), d = ri(4);
+    if (P.taken.has(ky(i, j))) return null;
+    marks.push({ t: 'start', f: [0, i, j, H[i * B + j]], d, ...(P.b ? { b: P.b } : {}) });
+    const cells = new Set([ky(i, j)]), cand = [];
+    // 着けるマスか（合流できるのは先のゴールか、向きの決まった印（曲がる・ばね）のあるマスだけ）
+    const landOk = (a, b) => {
+      const k = ky(a, b);
+      if (cells.has(k)) return false;
+      if (k === P.goalKey) return P.merge;
+      const m = P.marked.get(k);
+      return !m || (P.merge && m.t !== 'rturn');
+    };
+    const mergeCell = (a, b) => ky(a, b) === P.goalKey || P.marked.has(ky(a, b));
+    for (let n = 0; n < P.len; n++) {
+      const locked = P.taken.has(ky(i, j));
+      const dirs = [0, 1, 2, 3].filter((e) => {
+        const ni = i + CF.DI[e], nj = j + CF.DJ[e];
+        return ni >= 0 && nj >= 0 && ni < A && nj < B && Math.abs(H[ni * B + nj] - H[i * B + j]) <= 1 && (!locked || e === d) && landOk(ni, nj);
+      });
+      let e = d, merged = false;
+      const jd = n > 0 && !locked && cn.sp < o.wantSprings && rnd() < 0.5 ? [0, 1, 2, 3].filter((x) => {
+        const ni = i + 2 * CF.DI[x], nj = j + 2 * CF.DJ[x];
+        return ni >= 0 && nj >= 0 && ni < A && nj < B && landOk(ni, nj) && (!o.jump2 || Math.abs(H[ni * B + nj] - H[i * B + j]) >= 2);
+      }) : [];
+      if (jd.length) {
+        e = jd[ri(jd.length)];
+        marks.push({ t: 'spring', f: [0, i, j, H[i * B + j]], d: e });
+        cn.sp++; d = e;
+        i += 2 * CF.DI[d]; j += 2 * CF.DJ[d]; cells.add(ky(i, j));
+        if (P.merge && mergeCell(i, j)) return { i, j, cand, cells, merged: true };
+        cand.push({ f: [0, i, j, H[i * B + j]] });
+        continue;
+      }
+      if (n === 0) { if (!dirs.includes(d)) return null; }
+      else {
+        if (!dirs.length) return null;
+        e = rnd() < 0.5 && dirs.includes(d) ? d : dirs[ri(dirs.length)];
+        if (P.merge) { const mg = dirs.filter((x) => mergeCell(i + CF.DI[x], j + CF.DJ[x])); if (mg.length && rnd() < 0.6) e = mg[ri(mg.length)]; }
+        if (e !== d) {
+          const q = (e - d) & 3;
+          if (cn.r < o.wantR && q !== 2 && rnd() < 0.6) { marks.push({ t: 'rturn', f: [0, i, j, H[i * B + j]], d: q === 3 ? 1 : -1 }); cn.r++; }
+          else { marks.push({ t: 'turn', f: [0, i, j, H[i * B + j]], d: e }); cn.t++; }
+        }
+        d = e;
+      }
+      const df = H[(i + CF.DI[d]) * B + j + CF.DJ[d]] - H[i * B + j];
+      let wf = null;
+      if (df) {
+        const f = CF.wallFace(H, i, j, d, df);
+        if (!f) return null;
+        const old = marks.find((k) => k.t === 'wall' && CF.same(k.f, f));
+        if (old && old.d !== df) return null;
+        if (!old) marks.push({ t: 'wall', f, d: df });
+        wf = f;
+      }
+      i += CF.DI[d]; j += CF.DJ[d]; cells.add(ky(i, j));
+      if (P.merge && mergeCell(i, j)) return { i, j, cand, cells, merged: true };
+      cand.push(wf ? { wall: true, f: wf } : { f: [0, i, j, H[i * B + j]] });
+    }
+    return { i, j, cand, cells, merged: false };
+  }
+
+  function attempt2(o, rnd, ri, w) {
+    const { A, B, C } = CF;
+    const fm = form(o, rnd, ri, w);
+    if (!fm) return null;
+    const { H0, H, seq, pins } = fm;
+    const rand = o.rand;
+    const marks = [], cn = { sp: 0, r: 0, t: 0 };
+    const span = o.lenSpan || 6;
+    const ky = (a, b) => a + ',' + b;
+    const r1 = lay(o, rnd, ri, H, marks, cn, { b: 0, len: 2 + ri(span), taken: new Set(), marked: new Map(), goalKey: null, merge: false });
+    if (!r1) return null;
+    const markedAt = (a, b) => marks.some((k) => (k.t === 'turn' || k.t === 'spring' || k.t === 'rturn') && k.f[1] === a && k.f[2] === b);
+    if (markedAt(r1.i, r1.j)) return null;
+    const marked = new Map();
+    marks.forEach((k) => { if (k.t === 'turn' || k.t === 'spring' || k.t === 'rturn') marked.set(ky(k.f[1], k.f[2]), k); });
+    const g1 = ky(r1.i, r1.j);
+    const r2 = lay(o, rnd, ri, H, marks, cn, { b: 1, len: 2 + ri(span), taken: r1.cells, marked, goalKey: g1, merge: !o.colored });
+    if (!r2 || (!o.colored && !r2.merged)) return null;
+    if (o.colored && (markedAt(r2.i, r2.j) || ky(r2.i, r2.j) === g1)) return null;
+    if (cn.sp < o.wantSprings || cn.r < o.wantR || cn.t < o.minT) return null;
+    if (o.exactT !== undefined && cn.t !== o.exactT) return null;
+    const nw = marks.filter((k) => k.t === 'wall').length;
+    if (o.exactW !== undefined && nw !== o.exactW) return null;
+    const nm = marks.filter((k) => k.t !== 'start').length;
+    if ((!o.noWall && !nw) || nm > o.maxM || nm < o.minM) return null;
+    // 星: 道の途中のマスと壁（ゴールのマスは除く）
+    const goalKeys = new Set(o.colored ? [g1, ky(r2.i, r2.j)] : [g1]);
+    const seenF = new Set();
+    const cand = [...r1.cand, ...r2.cand].filter((c) => {
+      const k = c.f.join();
+      if (seenF.has(k) || (!c.wall && goalKeys.has(ky(c.f[1], c.f[2])))) return false;
+      seenF.add(k); return true;
+    });
+    if (cand.length < o.nStars) return null;
+    const pickS = [];
+    while (pickS.length < o.nStars) { const c = cand[ri(cand.length)]; if (!pickS.includes(c)) pickS.push(c); }
+    if (o.starWall && o.nStars && !pickS.some((c) => c.wall)) return null;
+    marks.push({ t: 'goal', f: [0, r1.i, r1.j, H[r1.i * B + r1.j]], d: 0, ...(o.colored ? { c: 0 } : {}) });
+    if (o.colored) marks.push({ t: 'goal', f: [0, r2.i, r2.j, H[r2.i * B + r2.j]], d: 0, c: 1 });
+    for (const c of pickS) marks.push({ t: 'star', f: c.f, d: 0 });
+    // 目標の形で 2 つとも抜けられること（早い判定）
+    // avoid（衝突を避ける面）: 設計した形は衝突を許したときの最短 w 手。本当の最短（衝突を避ける）はそれより長い
+    if (o.avoid) CF.collide = false;
+    let early;
+    try { early = CF.walk({ h: H, marks }).ok; } finally { CF.collide = true; }
+    if (!early) return null;
+    let back = { h: H, marks };
+    for (let n = seq.length - 1; n >= 0; n--) back = CF.apply(back, CF.inverse(seq[n]));
+    const st = rand ? { h0: H0, turns: [], walls: [] } : { turns: [], walls: [] };
+    if (o.wantSprings) st.springs = [];
+    if (o.wantR) st.rturns = [];
+    if (o.nPins) st.pins = pins;
+    st.starts = []; st.goals = [];
+    let bad = false;
+    for (const k of back.marks) {
+      if (k.t === 'start') st.starts[k.b || 0] = [k.f[1], k.f[2], k.d];
+      else if (k.t === 'goal') st.goals.push([k.f[1], k.f[2], ...(k.c != null ? [k.c] : [])]);
+      else if (k.t === 'turn') st.turns.push([k.f[1], k.f[2], k.d]);
+      else if (k.t === 'rturn') st.rturns.push([k.f[1], k.f[2], k.d === 1 ? 'R' : 'L']);
+      else if (k.t === 'spring') st.springs.push([k.f[1], k.f[2], k.d]);
+      else if (k.t === 'star') { if (!rand && k.f[0] && k.f[1] !== (k.f[0] === 1 ? A : B)) bad = true; (st.stars = st.stars || []).push(k.f[0] ? [k.f[0] === 1 ? 'p' : 'c', k.f[2], k.f[3], ...(rand ? [k.f[1]] : [])] : [k.f[1], k.f[2]]); }
+      else if (!rand && k.f[1] !== (k.f[0] === 1 ? A : B)) bad = true;
+      else st.walls.push([k.f[0] === 1 ? 'p' : 'c', k.f[2], k.f[3], k.d === 1 ? 'up' : 'down', ...(rand ? [k.f[1]] : [])]);
+    }
+    if (bad || (!rand && back.marks.some((k) => k.f[0] === 0 && k.f[3] !== C))) return null;
+    if (o.avoid) {
+      CF.collide = false;
+      let free;
+      try { free = solve(st, w); } finally { CF.collide = true; }
+      if (free !== w) return null;
+      const real = solve(st, w + 3);
+      if (real <= w) return null;
+      st._best = real;
+      return st;
+    }
+    const m = solve(st, w);
+    if (o.dbg) console.log(w, m, JSON.stringify(st));
+    if (m !== w) return null;
+    return st;
+  }
+
   // 候補のふるい。m は最短手数
   function sieve(st, m, o) {
     if (!allNeeded(st, m) || (!o.noWall && !wallsNeeded(st, m))) return false;
@@ -286,7 +462,7 @@ function analyze(st) {
     const o = {
       rand: cfg.start === 'rand', nPins: cfg.pins, wantSprings: cfg.springs, wantR: cfg.rturns, minT: 0, noWall: cfg.walls === 0,
       nStars: cfg.stars, starWall: false, minM: 0, maxM: 99, uniq: false, exactT: cfg.turns, exactW: cfg.walls,
-      nOnce: cfg.onces || 0, exactO: cfg.onces || 0, revisit: !!cfg.revisit,
+      nOnce: cfg.onces || 0, exactO: cfg.onces || 0, revisit: !!cfg.revisit, balls: cfg.balls === 2 ? 2 : 1, colored: cfg.goals === 'color', avoid: !!cfg.avoid,
       lenSpan: Math.max(6, cfg.turns + cfg.walls + cfg.springs + cfg.rturns + (cfg.onces || 0) + 3),
     };
     const t0 = Date.now();
@@ -295,10 +471,15 @@ function analyze(st) {
       tries++;
       const w = cfg.lo + ri(cfg.hi - cfg.lo + 1);
       const st = attempt(o, rnd, ri, w);
-      if (!st || !sieve(st, w, o)) continue;
+      if (!st) continue;
+      const bw = st._best || w;
+      delete st._best;
+      // 衝突を避ける面（avoid）は、衝突を許したときの最短（設計の w 手）で印が全部要るものを選ぶ（本当の最短 bw では、避けるための回り道に使わない印が混じってよい）
+      if (o.avoid) { CF.collide = false; let ok; try { ok = sieve(st, w, o); } finally { CF.collide = true; } if (!ok) continue; }
+      else if (!sieve(st, bw, o)) continue;
       if (!st.h0) st.h0 = new Array(A * B).fill(C);
       const ms1 = Date.now() - t0;
-      return { st, best: w, tries, ms: ms1, metrics: analyze(st) };
+      return { st, best: bw, tries, ms: ms1, metrics: analyze(st) };
     }
     return { none: true, tries };
   }
