@@ -156,6 +156,25 @@ function gotStars() {
   walker.path.forEach((p, n) => { if (walker.T[n] <= el) p.got.forEach((x) => got.set(x, walker.T[n])); });
   return got;
 }
+// 歩きで使って消えた印（marks の番号 → 使った時刻の歩数）。歩いていなければ空。やり直し・回す・歩き直しで元に戻る（walker が空になる）
+function burntMarks() {
+  const out = new Map();
+  if (!walker) return out;
+  const el = (performance.now() - walker.t0) / STEP;
+  walker.path.forEach((p, n) => { if (walker.T[n] <= el) p.burn.forEach((x) => out.set(x, walker.T[n])); });
+  return out;
+}
+// 消える印のしるし: 印のまわりの点線の四角
+function onceFrame(k) {
+  const [ty, a, b, c] = k.f, q = [[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]];
+  const P = ty === 0 ? (x, y) => [a + 0.5 + x, b + 0.5 + y, c]
+    : ty === 1 ? (x, y) => [a, b + 0.5 + y, c - 0.5 + k.d * x] : (x, y) => [b + 0.5 - y, a, c - 0.5 + k.d * x];
+  ctx.beginPath();
+  q.map(([x, y]) => P(x, y)).forEach(([i, j, z], n) => (n ? ctx.lineTo(X(i, j), Y(i, j, z)) : ctx.moveTo(X(i, j), Y(i, j, z))));
+  ctx.closePath();
+  ctx.lineWidth = Math.max(1, view.s * 0.04); ctx.strokeStyle = DARK; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.setLineDash([view.s * 0.07, view.s * 0.09]); ctx.stroke(); ctx.setLineDash([]); ctx.lineCap = 'butt';
+}
 const STAR = (() => { const q = []; for (let n = 0; n < 10; n++) { const r = n % 2 ? 0.13 : 0.3, t = n / 10 * Math.PI * 2 - Math.PI / 2; q.push([Math.cos(t) * r, Math.sin(t) * r]); } return q; })();
 // 星。z0 は取ってからの経過（歩数。0〜0.5 のあいだ、大きく光って消える）
 function drawStar(k, fade) {
@@ -223,12 +242,17 @@ function drawMarksAt(cell) {
   const got = gotStars();
   const open = marks.every((k, x) => k.t !== 'star' || got.has(x));
   const el = walker ? (performance.now() - walker.t0) / STEP : 0;
+  const burnt = burntMarks();
   marks.forEach((k, x) => {
     if (anim && anim.moved.has(x)) return;
     const o = ownerOf(k);
     if (!(cell ? o && o[0] === cell[0] && o[1] === cell[1] : !o)) return;
     if (k.t === 'star' && got.has(x)) { if (mode === 'walking' && el - got.get(x) < 0.5) drawStar(k, (el - got.get(x)) / 0.5 * 0.5); return; }
+    // 消える印は使うと薄くなる（動きを減らす設定でも薄くするだけ）
+    if (k.once && burnt.has(x)) ctx.globalAlpha = 1 - 0.75 * Math.min(1, (el - burnt.get(x)) / 0.5);
     drawMark(k, open);
+    if (k.once) onceFrame(k);
+    ctx.globalAlpha = 1;
   });
 }
 
@@ -491,8 +515,8 @@ $('reset').addEventListener('click', () => {
 // ---- 実験: 箱の大きさと仕掛けの数を決めて面を作り、難しさを付けて残す ----
 // 作る処理は gen-worker.js（gen.js の lab）。記録は localStorage 'cube-flip.lab'（配列。1 件 = 面のデータ・設定・指標・付けた段・解けたか・手数）
 const LAB_LIMIT = 30000;   // 探す時間の上限（ミリ秒）
-const LAB_NUMS = [['turns', '曲', 0, 8], ['walls', '壁', 0, 6], ['pins', '釘', 0, 3], ['stars', '★', 0, 3], ['springs', '≫', 0, 3], ['rturns', '↻', 0, 3], ['lo', '最短 下', 1, 16], ['hi', '最短 上', 1, 16]];
-const labCfg = Object.assign({ box: '3,3,3', start: 'rand', turns: 2, walls: 1, pins: 0, stars: 0, springs: 0, rturns: 0, lo: 3, hi: 6 }, load('labcfg', {}));
+const LAB_NUMS = [['turns', '曲', 0, 8], ['walls', '壁', 0, 6], ['pins', '釘', 0, 3], ['stars', '★', 0, 3], ['springs', '≫', 0, 3], ['rturns', '↻', 0, 3], ['onces', '消', 0, 6], ['lo', '最短 下', 1, 16], ['hi', '最短 上', 1, 16]];
+const labCfg = Object.assign({ box: '3,3,3', start: 'rand', turns: 2, walls: 1, pins: 0, stars: 0, springs: 0, rturns: 0, onces: 0, revisit: false, lo: 3, hi: 6 }, load('labcfg', {}));
 let labRecs = load('lab', []);
 if (!Array.isArray(labRecs)) labRecs = [];
 let labCur = null;      // 遊んでいる面の記録 { id, box, cfg, st, metrics, level, solved, moves }。段を付けるまでは labRecs に入らない
@@ -516,10 +540,12 @@ LAB_NUMS.forEach(([k, name, lo, hi]) => {
 });
 function labCfgUi() {
   $('labBox').value = labCfg.box; $('labStart').value = labCfg.start;
+  $('labRevisit').setAttribute('aria-pressed', String(!!labCfg.revisit));
   [...$('labNums').children].forEach((d, x) => { d.querySelector('b').textContent = labCfg[LAB_NUMS[x][0]]; });
 }
 $('labBox').addEventListener('change', () => { labCfg.box = $('labBox').value; save('labcfg', labCfg); });
 $('labStart').addEventListener('change', () => { labCfg.start = $('labStart').value; save('labcfg', labCfg); });
+$('labRevisit').addEventListener('click', () => { labCfg.revisit = !labCfg.revisit; save('labcfg', labCfg); labCfgUi(); });
 labCfgUi();
 
 function labStop() {

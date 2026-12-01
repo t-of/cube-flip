@@ -8,7 +8,7 @@
 //   [1, p, j, k]      ピンク。i=p の平面にある、j 列・段 k（高さ k-1〜k）の面（p=0 は奥の壁）
 //   [2, q, i, k]      水色。j=q の平面にある、i 列・段 k の面（q=0 は奥の壁）
 // ひし形はいつも全部見えている。裏返しでは六角形の 3 枚が中心について点対称へ移る。
-// 印（mark）は {t, f, d}。t: start / goal / turn（黄）、wall（ピンク・水色）。
+// 印（mark）は {t, f, d}（消える印は once: true も持つ。turn・wall・spring・rturn に付く。歩いている間だけ 1 回使うと消え、回す操作には関係しない）。t: start / goal / turn（黄）、wall（ピンク・水色）。
 //   spring（ばね）は黄のひし形に付く向きつきの印。乗ると向きへ曲がり、隣をとばして 2 マス先へ着地する（高さの差は問わない）。
 //   rturn（右左）は黄のひし形に付く、向きの変わらない印。d=1 は右・-1 は左に、今の進む向きから 90 度曲がる。回っても d は変わらない。
 //   （右＝向き番号を 1 減らす。画面で d が 1 増えると反時計回りなので、右は時計回り）
@@ -67,12 +67,12 @@
     h[m.i * B + m.j] += m.kind === 'place' ? 1 : -1;
     const marks = s.marks.map((k) => {
       const x = ff.from.findIndex((f) => same(f, k.f));
-      return x < 0 ? k : { t: k.t, f: ff.to[x], d: turned(k) };
+      return x < 0 ? k : { t: k.t, f: ff.to[x], d: turned(k), ...(k.once ? { once: true } : {}) };
     });
     return { h, marks };
   }
   const inverse = (m) => ({ kind: m.kind === 'place' ? 'remove' : 'place', i: m.i, j: m.j });
-  const key = (s) => s.h.join('') + '|' + s.marks.map((k) => k.f.join() + ':' + k.d).join(';');
+  const key = (s) => s.h.join('') + '|' + s.marks.map((k) => k.f.join() + ':' + k.d + (k.once ? '!' : '')).join(';');
 
   // (i,j) から向き d へ進んで 1 段だけ違うときに使う壁のひし形（なければ null）。
   // 登りは隣（こちら向きの一番上の面）、降りは今いるマス（隣向きの一番上の面）。
@@ -92,31 +92,42 @@
     marks.forEach((k, x) => { if (k.t === 'star') stars.push(x); });
     const left = new Set(stars);
     const take = (test) => { const got = []; for (const x of left) if (test(marks[x].f)) got.push(x); got.forEach((x) => left.delete(x)); return got; };
+    // 消える印（once）は使うと used に入り、あとはないのと同じ。使った印の組もループ判定の状態に入れる（増える一方なので必ず止まる）
+    const onceList = [];
+    marks.forEach((k, x) => { if (k.once) onceList.push(x); });
+    const used = new Set();
+    let um = 0;
+    const burnMark = (x, burn) => { if (marks[x].once) { used.add(x); um += 2 ** onceList.indexOf(x); burn.push(x); } };
     let i = sm.f[1], j = sm.f[2], d = sm.d, jump = false;
-    const path = [{ i, j, d, got: take((f) => f[0] === 0 && f[1] === i && f[2] === j) }];
+    const path = [{ i, j, d, got: take((f) => f[0] === 0 && f[1] === i && f[2] === j), burn: [] }];
     const seen = new Set();
     for (;;) {
       const step = jump ? 2 : 1;
       const ni = i + DI[d] * step, nj = j + DJ[d] * step;
       if (ni < 0 || nj < 0 || ni >= A || nj >= B) return { path, ok: false, why: 'out' };
       let wf = null;
+      const burn = [];
       if (!jump) {
         const df = h[ni * B + nj] - h[i * B + j];
         if (df) {
           const f = Math.abs(df) === 1 && wallFace(h, i, j, d, df);
-          if (!f || !marks.some((k) => k.t === 'wall' && k.d === df && same(k.f, f))) return { path, ok: false };
+          const wx = f ? marks.findIndex((k, x) => k.t === 'wall' && k.d === df && same(k.f, f) && !used.has(x)) : -1;
+          if (wx < 0) return { path, ok: false };
+          burnMark(wx, burn);
           wf = f;
         }
       }
       i = ni; j = nj;
       const got = take((f) => (f[0] === 0 ? f[1] === i && f[2] === j : !!wf && same(f, wf)));
-      const t = marks.find((k) => (k.t === 'turn' || k.t === 'spring' || k.t === 'rturn') && k.f[1] === i && k.f[2] === j);
+      const tx = marks.findIndex((k, x) => (k.t === 'turn' || k.t === 'spring' || k.t === 'rturn') && k.f[1] === i && k.f[2] === j && !used.has(x));
+      const t = tx < 0 ? null : marks[tx];
+      if (t) burnMark(tx, burn);
       if (t) d = t.t === 'rturn' ? (d + (t.d === 1 ? 3 : 1)) & 3 : t.d;
       const landed = jump;
       jump = !!t && t.t === 'spring';
-      path.push({ i, j, d, got, jump: landed, spring: jump });
+      path.push({ i, j, d, got, jump: landed, spring: jump, burn });
       if (i === gm.f[1] && j === gm.f[2] && !left.size) return { path, ok: true };
-      const q = (((i * B + j) * 4 + d) * 2 + (jump ? 1 : 0)) * 64 + (stars.length - left.size);
+      const q = (((i * B + j) * 4 + d) * 2 + (jump ? 1 : 0)) * 64 + (stars.length - left.size) + um * 1048576;
       if (seen.has(q)) return { path, ok: false };
       seen.add(q);
     }
@@ -126,6 +137,7 @@
   // 印の位置は h0 の形のときの位置で書く（上面の印は高さ h0[i][j] の面、ピンク・水色は plane の面）。
   // pins [[i,j]] は釘の列。
   // start [i,j,向き]、goal [i,j]、turns [[i,j,向き]]、springs [[i,j,向き]]（ばね。turns と同じ書き方）、rturns [[i,j,'R'|'L']]（右に曲がる・左に曲がる）、
+  // once { turns, walls, springs, rturns }（各配列の何番目が「1 回使うと消える印」か。歩いている間だけ消え、回すときは普通の印と同じ）
   // stars [[i,j] か ['p'|'c', 列, 段, 平面]]（上面の星か壁の星。平面は walls と同じ）、
   // walls [['p'|'c', 列, 段, 'up'|'down', 平面]]（p は j 列、c は i 列。平面は p なら i=平面、c なら j=平面。
   //   省略すると立方体の手前の面 p=A / q=B）
@@ -143,13 +155,15 @@
     if (st.h0) checkH0(h);
     setPins(st.pins);
     const top = (i, j) => [0, i, j, h[i * B + j]];
+    const O = st.once || {};
+    const on = (key) => (_, x) => (O[key] && O[key].includes(x) ? { once: true } : {});
     const marks = [
       { t: 'start', f: top(st.start[0], st.start[1]), d: st.start[2] },
       { t: 'goal', f: top(st.goal[0], st.goal[1]), d: 0 },
-      ...(st.turns || []).map(([i, j, d]) => ({ t: 'turn', f: top(i, j), d })),
-      ...(st.springs || []).map(([i, j, d]) => ({ t: 'spring', f: top(i, j), d })),
-      ...(st.rturns || []).map(([i, j, r]) => ({ t: 'rturn', f: top(i, j), d: r === 'R' ? 1 : -1 })),
-      ...(st.walls || []).map(([c, a, k, u, pl]) => ({ t: 'wall', f: [c === 'p' ? 1 : 2, pl == null ? (c === 'p' ? A : B) : pl, a, k], d: u === 'up' ? 1 : -1 })),
+      ...(st.turns || []).map(([i, j, d], x) => ({ t: 'turn', f: top(i, j), d, ...on('turns')(0, x) })),
+      ...(st.springs || []).map(([i, j, d], x) => ({ t: 'spring', f: top(i, j), d, ...on('springs')(0, x) })),
+      ...(st.rturns || []).map(([i, j, r], x) => ({ t: 'rturn', f: top(i, j), d: r === 'R' ? 1 : -1, ...on('rturns')(0, x) })),
+      ...(st.walls || []).map(([c, a, k, u, pl], x) => ({ t: 'wall', f: [c === 'p' ? 1 : 2, pl == null ? (c === 'p' ? A : B) : pl, a, k], d: u === 'up' ? 1 : -1, ...on('walls')(0, x) })),
       ...(st.stars || []).map((x) => ({ t: 'star', f: typeof x[0] === 'string' ? [x[0] === 'p' ? 1 : 2, x[3] == null ? (x[0] === 'p' ? A : B) : x[3], x[1], x[2]] : top(x[0], x[1]), d: 0 })),
     ];
     return { h, marks };
@@ -222,6 +236,15 @@
       { h0: [2,2,0,2,2,0,2,2,0], turns: [[0,2,2]], walls: [['c',0,2,'up',2]], rturns: [[2,2,'R']], start: [0,0,1], goal: [2,1], best: 6 },
       { h0: [3,3,3,3,3,1,3,2,0], turns: [[0,1,2],[2,1,3]], walls: [['p',1,2,'up',3]], rturns: [[0,0,'R']], start: [1,0,0], goal: [2,2], best: 8 },
       { h0: [3,3,3,3,3,2,3,2,2], turns: [[0,2,3],[0,0,2]], walls: [['c',2,2,'down',3],['c',0,2,'down',3]], rturns: [[2,2,'L']], start: [2,0,3], goal: [1,0], best: 10 },
+    ] },
+    // 消える印（once）: 1 回使うと消える印。once の番号は各配列の何番目か。同じマスを 2 回通る道（交差）ができる。印の種類・数は後ろほど増える
+    '消': { n: 3, stages: [
+      { turns: [[0,1,3],[0,0,1],[0,2,0]], walls: [['p',1,3,'down']], once: { turns: [0] }, start: [2,1,0], goal: [1,2], best: 2 },
+      { turns: [[0,2,3]], walls: [['p',1,3,'up']], rturns: [[0,1,'R']], once: { walls: [0], rturns: [0] }, start: [1,1,0], goal: [0,0], best: 4 },
+      { turns: [[2,1,1],[2,0,3],[2,2,0]], walls: [['c',0,3,'down']], springs: [[0,1,0]], once: { springs: [0], turns: [0] }, start: [0,2,1], goal: [1,2], best: 5 },
+      { turns: [[2,2,2],[0,2,1]], walls: [['p',2,2,'up'],['c',0,3,'down']], springs: [[1,0,1]], rturns: [[1,2,'R']], once: { rturns: [0], turns: [0], walls: [1] }, start: [1,1,3], goal: [0,1], best: 5 },
+      { turns: [[2,0,3],[2,2,2]], walls: [['c',2,2,'up'],['p',2,2,'down']], springs: [[0,1,0]], rturns: [[2,1,'R']], once: { springs: [0], rturns: [0], walls: [1] }, start: [1,1,2], goal: [1,2], best: 5 },
+      { turns: [[1,0,0],[2,2,2]], walls: [['c',1,3,'up'],['p',0,3,'up'],['c',2,2,'down'],['p',2,2,'down'],['p',2,3,'up']], springs: [[1,2,1]], rturns: [[2,0,'L']], once: { springs: [0], walls: [2,4] }, start: [1,1,1], goal: [0,2], best: 6 },
     ] },
     // 4×4×4 で印の多い面（印 9〜16 個、tools/many.mjs で実験の生成から作った）
     '多': { size: [4, 4, 4], stages: [

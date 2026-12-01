@@ -5,12 +5,14 @@ const require = createRequire(import.meta.url);
 const CF = require('../logic.js');
 const G = require('../gen.js')(CF);
 const n = Number(process.argv[2] || 3);
-const base = { start: 'rand', turns: 2, walls: 1, pins: 0, stars: 0, springs: 0, rturns: 0, lo: 3, hi: 6 };
+const base = { start: 'rand', turns: 2, walls: 1, pins: 0, stars: 0, springs: 0, rturns: 0, onces: 0, revisit: false, lo: 3, hi: 6 };
 const cases = [
   { box: [3, 3, 3] },
   { box: [3, 3, 3], pins: 1, turns: 3, walls: 2, lo: 4, hi: 8 },
   { box: [3, 3, 3], stars: 1, turns: 3, walls: 2, lo: 4, hi: 8 },
   { box: [3, 3, 4], springs: 1 },
+  { box: [3, 3, 3], onces: 1, revisit: true, turns: 3, walls: 1, lo: 2, hi: 5 },
+  { box: [3, 3, 4], onces: 2, revisit: true, turns: 3, walls: 1, springs: 1, lo: 4, hi: 7 },
   { box: [4, 4, 4], lo: 3, hi: 6 },
   { box: [4, 4, 4], start: 'cube', lo: 4, hi: 7 },
 ];

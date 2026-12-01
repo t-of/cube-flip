@@ -76,6 +76,8 @@ button { font: inherit; color: inherit; }
 .lab select { min-height: 44px; border-radius: 10px; border: 2px solid #3a3a52; background: #16161f; color: inherit; font: inherit; padding: 0 10px; }
 .lab__sel { display: flex; gap: 8px; }
 .lab__sel select { flex: 1; }
+.lab__sel .pill { min-height: 44px; flex: 0 0 auto; }
+.lab__sel .pill[aria-pressed="true"] { background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
 .lab__nums { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding-top: 8px; }
 .num { display: flex; align-items: center; gap: 4px; }
 .num span { flex: 1; font-weight: 700; }

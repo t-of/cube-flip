@@ -41,13 +41,14 @@
     </header>
 
     <section class="stage" id="stage">
-      <div class="sets" id="sets"><button data-set="2" aria-pressed="false">2</button><button data-set="3" aria-pressed="true">3</button><button data-set="3+" aria-pressed="false">3+</button><button data-set="34" aria-pressed="false">34</button><button data-set="釘" aria-pressed="false">釘</button><button data-set="星" aria-pressed="false">★</button><button data-set="ばね" aria-pressed="false">≫</button><button data-set="右左" aria-pressed="false">↻</button><button data-set="多" aria-pressed="false">多</button><button data-set="実験" aria-pressed="false">実験</button></div>
+      <div class="sets" id="sets"><button data-set="2" aria-pressed="false">2</button><button data-set="3" aria-pressed="true">3</button><button data-set="3+" aria-pressed="false">3+</button><button data-set="34" aria-pressed="false">34</button><button data-set="釘" aria-pressed="false">釘</button><button data-set="星" aria-pressed="false">★</button><button data-set="ばね" aria-pressed="false">≫</button><button data-set="右左" aria-pressed="false">↻</button><button data-set="多" aria-pressed="false">多</button><button data-set="消" aria-pressed="false">消</button><button data-set="実験" aria-pressed="false">実験</button></div>
       <section class="lab" id="lab" hidden>
         <details id="labCfg" open>
           <summary>設定</summary>
           <div class="lab__sel">
             <select id="labBox" aria-label="箱"><option value="2,2,2">2×2×2</option><option value="3,3,3">3×3×3</option><option value="3,3,4">3×3×4</option><option value="3,4,4">3×4×4</option><option value="4,4,4">4×4×4</option></select>
             <select id="labStart" aria-label="始めの形"><option value="cube">立方体</option><option value="rand">ランダム</option></select>
+            <button class="pill" id="labRevisit" aria-pressed="false" >通り直し</button>
           </div>
           <div class="lab__nums" id="labNums"></div>
         </details>
@@ -68,7 +69,7 @@
     </section>
 
     <footer class="credit">
-      <a href="/">T.OF...</a> のアプリ ・ <a href="https://t-of.github.io/contact/">問い合わせ</a> ・ <span class="ver">v15</span>
+      <a href="/">T.OF...</a> のアプリ ・ <a href="https://t-of.github.io/contact/">問い合わせ</a> ・ <span class="ver">v16</span>
     </footer>
   </main>
 
