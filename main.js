@@ -320,9 +320,9 @@ function drawChar(x, y, d, sy = 1, noShadow = false, col = '#fff') {
 
 const startIdxs = () => { const l = []; marks.forEach((k, x) => { if (k.t === 'start') l.push(x); }); return l; };
 
-// ばねの跳び: 0.1 秒のため、そのあと放物線。sy はキャラの縦の縮み、press はばねの印の縮み
-const JUMP = 2, CROUCH = 1 / 6 / JUMP * 1;   // JUMP は STEP 単位（0.6 秒）。CROUCH は全体のうちの割合（0.1 秒）
-const LAND = 1 / 3;                          // 着地でつぶれる長さ（STEP 単位、0.1 秒）
+// ばねの跳び: 約 0.13 秒のため、そのあと放物線。sy はキャラの縦の縮み、press はばねの印の縮み
+const JUMP = 2, CROUCH = 1 / 6 / JUMP * 1;   // JUMP は STEP 単位（0.8 秒）。CROUCH は全体のうちの割合（約 0.13 秒）
+const LAND = 1 / 3;                          // 着地でつぶれる長さ（STEP 単位、約 0.13 秒）
 function jumpPhase(f) {
   if (f < CROUCH) { const c = Math.sin(f / CROUCH * Math.PI); return { u: 0, sy: 1 - 0.3 * c, press: c }; }
   return { u: (f - CROUCH) / (1 - CROUCH), sy: 1, press: 0 };
@@ -385,7 +385,15 @@ function charPose(b) {
   // ばねの着地で、少しつぶれて戻る
   let sy = 1;
   if (a.jump && t - T[k] < LAND) sy = 1 - 0.25 * Math.sin((t - T[k]) / LAND * Math.PI);
-  return { z: za + (zb - za) * f, i: a.i + (c.i - a.i) * f, j: a.j + (c.j - a.j) * f, d, owner, sy, col };
+  // 段差（壁）は面に沿って進む: 面の端まで平らに → 角で 90 度曲がって壁をまっすぐ上り下り → また平らに
+  const dz = zb - za, L = 1 + Math.abs(dz), s = f * L;
+  let g = f, z = za + dz * f;
+  if (dz) {
+    if (s < 0.5) { g = s; z = za; }
+    else if (s < 0.5 + Math.abs(dz)) { g = 0.5; z = za + Math.sign(dz) * (s - 0.5); }
+    else { g = s - Math.abs(dz); z = zb; }
+  }
+  return { z, i: a.i + (c.i - a.i) * g, j: a.j + (c.j - a.j) * g, d, owner, sy, col };
 }
 const charPoses = () => { press = []; return startIdxs().map((_, b) => charPose(b)); };
 const HITLEN = 0.8;   // ぶつかって跳ね返る長さ（STEP 単位）
@@ -509,7 +517,7 @@ function drawFlip() {
 }
 
 const FLIP = 250;
-const STEP = 300;
+const STEP = 400;
 const FALL = 600;
 const SHAKE = 300;
 
@@ -577,10 +585,12 @@ function backToEdit() { walker = null; mode = 'edit'; ui(); draw(); }
 
 function start() {
   const w = CF.walk({ h, marks });
-  // T[n] は n 番目の着地の時刻（STEP 単位）。とぶ区間は 2 STEP（0.6 秒）
+  // T[n] は n 番目の着地の時刻（STEP 単位）。とぶ区間は 2 STEP（0.8 秒）
   // 2 個のときは全員が同じ歩で進み、誰かが跳ぶ歩は 2 STEP
   const T = [0];
-  for (let n = 1; n <= w.steps; n++) T.push(T[n - 1] + (w.paths.some((pa) => pa[n] && pa[n].jump) ? JUMP : 1));
+  // 段差を上り下りする歩は、道のりが長いぶん時間をかける（1 段で 1.6 STEP）
+  const climb = (n) => Math.max(0, ...w.paths.map((pa) => pa[n] && pa[n - 1] && !pa[n].jump ? Math.abs(h[pa[n].i * B + pa[n].j] - h[pa[n - 1].i * B + pa[n - 1].j]) : 0));
+  for (let n = 1; n <= w.steps; n++) T.push(T[n - 1] + (w.paths.some((pa) => pa[n] && pa[n].jump) ? JUMP : 1 + 0.6 * climb(n)));
   walker = { paths: w.paths, ok: w.ok, out: w.why === 'out', who: w.who || 0, hit: w.hit || null, t0: performance.now(), T };
   mode = 'walking';
   ui();

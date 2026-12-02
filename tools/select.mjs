@@ -27,7 +27,7 @@ const CHAPTERS = [
   { id: 'ch7', label: '●●', n: 30, recipes: ['ball2', 'ball2c', 'ball2avoid'] },
   { id: 'ch8', label: '高', n: 30, recipes: ['tall', 'combo'], boxes: ['3x3x4', '3x4x4'] },
   { id: 'ch9', label: '大', n: 30, recipes: ['combo', 'hard'], boxes: ['4x4x4'] },
-  { id: 'ch10', label: '激', n: 35, recipes: ['hard', 'hard-full', 'hard-long'], hard: true, maxD: 30 },
+  { id: 'ch10', label: '激', n: 35, recipes: ['hard', 'hard-full', 'hard-long', 'hard-allfaces'], hard: true, maxD: 30 },
 ];
 // 1 章の最初の 5 面（spec §1 の表）。d は手数の候補（前ほど優先）、want は合うほど良い条件
 const FIRST5 = [
