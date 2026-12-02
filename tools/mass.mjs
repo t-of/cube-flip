@@ -91,7 +91,8 @@ export function pickConfig(R, rnd, ri) {
     mono: R.mono != null ? !!R.mono : w > 10, uniq: !!R.uniq,
   };
   if (R.decoys != null) {
-    o.decoys = R.decoys === 'full' ? 'full' : rr(R.decoys);
+    o.decoys = R.decoys === 'full' || R.decoys === 'all' ? R.decoys : rr(R.decoys);
+    if (R.pathStar) o.pathStar = R.pathStar;
     if (R.decoyKinds) o.decoyKinds = R.decoyKinds;
     if (R.decoyWalls != null) o.decoyWalls = rr(R.decoyWalls);
     if (R.decoyOnce) o.decoyOnce = R.decoyOnce;

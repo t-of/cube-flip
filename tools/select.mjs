@@ -2,7 +2,7 @@
 //   node tools/select.mjs <候補のフォルダかファイル…> [--out stages.json] [--dry] [--seed S]
 // 流れ: 1 行ずつ読む → 似ている面を省く（a 左右で同じ＝key、c 難しさの特徴がほぼ同じ）→ 章ごとに層（レシピ・箱・始め・手数）に分けて取っておく
 //   → 難しさの帯ごとに、特徴が遠いものから選ぶ（b 目指す形がほぼ同じで道が半分以上重なる面はここで省く）→ のこぎり型に並べる → 書く。
-// 本編の章は先頭に書き直し、それ以外の章（試作）は proto: true を付けてあとに残す。前に選んだ面と同じ面なら id を引き継ぐ。
+// 本編の章は先頭に書き直し、本編のあとに足した章（proto なし。ch11 など）はその次に、試作の章（proto）はあとに残す。前に選んだ面と同じ面なら id を引き継ぐ。
 // 重みは tools/select-weights.json。結果の報告は cand/select-report.md。
 import { createRequire } from 'node:module';
 import { createReadStream, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -284,8 +284,10 @@ const chapters = result.map(({ ch, order }) => ({
     return { id, ...rest };
   }),
 }));
-const protos = json.chapters.filter((c) => !mainIds.has(c.id)).map((c) => ({ ...c, proto: true }));
-if (!dry) writeStages({ chapters: [...chapters, ...protos] }, outFile);
+// 本編のあとに足した章（ch11「極」など、proto の付いていない章）はそのまま本編のすぐあとに残す
+const extras = json.chapters.filter((c) => !mainIds.has(c.id) && !c.proto);
+const protos = json.chapters.filter((c) => !mainIds.has(c.id) && c.proto);
+if (!dry) writeStages({ chapters: [...chapters, ...extras, ...protos] }, outFile);
 
 // ---- 5. 報告 ----
 const q = (v, p) => v[Math.min(v.length - 1, Math.floor(p * v.length))];

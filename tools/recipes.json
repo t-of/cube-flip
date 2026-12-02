@@ -1,5 +1,5 @@
 {
-"_doc": "mass.mjs の作る設定（章のねらいごと）。boxes=箱（重みは同じ箱を並べて付ける）、start=cube|rand|both、w=最短手数 [最少,最多]（wBy で箱ごとに上書き）、counts=仕掛けの数の範囲 {pins,stars,springs,rturns,onces}、combo={pick:[最少,最多],of:[…]} なら of から pick 種だけ選ぶ、minT=曲がる矢印の最少数、lenSpan=道の長さのばらつき、revisit=通り直し、mono=長い手数の作り方（省くと w>10 で使う）、decoys=おとり（数の範囲か 'full'）・decoyKinds・decoyWalls・decoyOnce、uniq=答えが 1 つのものだけ残す、balls/goals(shared|color|mix)/avoid=ボール 2 個、timeoutMs=1 面の打ち切り",
+"_doc": "mass.mjs の作る設定（章のねらいごと）。decoys に 'all' で見えている面すべてに印（pathStar=道の上の印のない面を星にする割合）。boxes=箱（重みは同じ箱を並べて付ける）、start=cube|rand|both、w=最短手数 [最少,最多]（wBy で箱ごとに上書き）、counts=仕掛けの数の範囲 {pins,stars,springs,rturns,onces}、combo={pick:[最少,最多],of:[…]} なら of から pick 種だけ選ぶ、minT=曲がる矢印の最少数、lenSpan=道の長さのばらつき、revisit=通り直し、mono=長い手数の作り方（省くと w>10 で使う）、decoys=おとり（数の範囲か 'full'）・decoyKinds・decoyWalls・decoyOnce、uniq=答えが 1 つのものだけ残す、balls/goals(shared|color|mix)/avoid=ボール 2 個、timeoutMs=1 面の打ち切り",
 "recipes": {
  "pin-intro": { "desc": "釘の章の入り（1〜3 手）", "boxes": [[3,3,3]], "start": "both", "w": [1, 3], "counts": { "pins": [1, 1] }, "minT": [0, 2], "lenSpan": 5 },
  "star-intro": { "desc": "星の章の入り（1〜3 手）", "boxes": [[3,3,3]], "start": "both", "w": [1, 3], "counts": { "stars": [1, 1] }, "minT": [0, 2], "lenSpan": 5 },
@@ -19,6 +19,7 @@
  "combo": { "desc": "組み合わせ（仕掛け 2〜3 種）", "boxes": [[3,3,4],[3,3,4],[3,4,4],[4,4,4]], "start": "rand", "w": [5, 13], "combo": { "pick": [2, 3], "of": ["pins", "stars", "springs", "rturns", "onces"] }, "counts": { "pins": [1, 2], "stars": [1, 2], "springs": [1, 2], "rturns": [1, 2], "onces": [1, 2] }, "minT": [1, 3], "lenSpan": 9 },
  "hard": { "desc": "激ムズ（長い手数＋おとり）", "boxes": [[3,3,4],[3,4,4],[4,4,4],[4,4,4]], "start": "rand", "w": [10, 30], "combo": { "pick": [1, 3], "of": ["pins", "stars", "springs", "rturns", "onces"] }, "counts": { "pins": [1, 2], "stars": [1, 2], "springs": [1, 2], "rturns": [1, 2], "onces": [1, 2] }, "minT": [2, 4], "lenSpan": 12, "decoys": [4, 12], "decoyOnce": 0.2, "timeoutMs": 40000 },
  "hard-full": { "desc": "激ムズ（全マスに印）", "boxes": [[3,3,4],[3,4,4],[4,4,4]], "start": "rand", "w": [8, 25], "combo": { "pick": [0, 2], "of": ["stars", "springs", "rturns"] }, "counts": { "stars": [1, 2], "springs": [1, 2], "rturns": [1, 2] }, "minT": [2, 4], "lenSpan": 12, "decoys": "full", "timeoutMs": 40000 },
+ "hard-allfaces": { "desc": "激ムズ（見えている面すべてに印）", "boxes": [[3,3,3],[3,3,4],[4,4,4]], "start": "rand", "w": [8, 25], "wBy": { "3x3x3": [6, 14], "3x3x4": [8, 18] }, "combo": { "pick": [0, 2], "of": ["stars", "springs", "rturns"] }, "counts": { "stars": [1, 2], "springs": [1, 2], "rturns": [1, 2] }, "minT": [2, 4], "lenSpan": 12, "decoys": "all", "decoyOnce": 0.15, "pathStar": 0.2, "timeoutMs": 40000 },
  "hard-long": { "desc": "激ムズ（長い手数・印は全部要る）", "boxes": [[3,3,4],[3,4,4],[4,4,4]], "start": "rand", "w": [15, 30], "minT": [3, 5], "lenSpan": 12, "timeoutMs": 40000 }
 }
 }

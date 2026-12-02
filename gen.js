@@ -104,6 +104,10 @@ const starsNeeded = (st, best) => (st.stars || []).every((_, k) => starKind(st, 
 const pinsNeeded = (st, best) => (st.pins || []).every((_, k) => pinKind(st, best, k) !== '-');
 const needed = (st, best) => solve(st, best) === -1;
 const allNeeded = (st, best) => parts(st).every((_, k) => needed(without(st, k), best)) && pinsNeeded(st, best) && starsNeeded(st, best);
+// どの印（曲がる矢印・壁・ばね・右左。消える印も）を 1 つ抜いても maxD 手以内で解けない（maxD = Infinity なら、どの手数でも解けない）。
+// onceToo なら、消える印を 1 つずつ普通の印にしても解けない。星と釘は抜くと解きやすくなるだけなので、ここでは数えない
+const neededAny = (st, maxD, onceToo) => parts(st).every((_, k) => solve(without(st, k), maxD) === -1)
+  && (!onceToo || onceList(st).every(([key, idx]) => solve(unOnce(st, key, idx), maxD) === -1));
 const wallsNeeded = (st, best) => (st.walls || []).length > 0 && needed({ ...st, walls: [] }, best);
 
 
@@ -215,6 +219,40 @@ function analyze(st) {
         marks.push(k);
       }
     }
+  }
+
+  // 形 h で見えているひし形の全部（黄 A*B・ピンク B*C・水色 A*C 枚。裏返しはこの集まりを入れ替えるだけなので、枚数はいつも同じ）
+  function faces(h) {
+    const { A, B, C } = CF, out = [];
+    const hh = (a, b) => (a < 0 || b < 0 ? C : a >= A || b >= B ? 0 : h[a * B + b]);
+    for (let a = 0; a < A; a++) for (let b = 0; b < B; b++) out.push([0, a, b, h[a * B + b]]);
+    for (let p = 0; p <= A; p++) for (let b = 0; b < B; b++) for (let k = hh(p, b) + 1; k <= hh(p - 1, b); k++) out.push([1, p, b, k]);
+    for (let q = 0; q <= B; q++) for (let a = 0; a < A; a++) for (let k = hh(a, q) + 1; k <= hh(a, q - 1); k++) out.push([2, q, a, k]);
+    return out;
+  }
+  // 全部の面に印を置く（o.decoys === 'all'。marks はスタート・ゴール・道の印・星まで置いたもの）。見えているひし形の残り全部に 1 つずつ:
+  //   道の外の黄: 曲がる矢印・ばね・右左（おとり）。道の上の印のない黄: 1 回だけ通るマスは通る向きのままの矢印（おとり）、それ以外（通り直し・ばねの着地）は星
+  //   ピンク・水色: 壁の矢印（おとり。登る・降りるはでたらめ）
+  // 消える印は o.decoyOnce の割合。1 つの面に印 2 つになったら false
+  function fillAll(o, rnd, ri, H, marks, seenC, dirsAt, visit) {
+    const { B } = CF;
+    const tops = (o.decoyKinds || ['turn', 'spring', 'rturn']).filter((k) => k !== 'wall');
+    const onceP = o.decoyOnce || 0;
+    const fs = new Set(marks.map((k) => k.f.join()));
+    if (fs.size !== marks.length) return false;
+    for (const f of faces(H)) {
+      if (fs.has(f.join())) continue;
+      let k;
+      if (f[0] === 0) {
+        const key = f[1] + ',' + f[2], dd = dirsAt.get(key);
+        if (!seenC.has(key)) { const t = tops[ri(tops.length)]; k = { t, f, decoy: true, d: t === 'rturn' ? (rnd() < 0.5 ? 1 : -1) : ri(4) }; }
+        else if (visit.get(key) === 1 && dd && dd.length === 1 && !(o.pathStar && rnd() < o.pathStar)) k = { t: 'turn', f, d: dd[0], decoy: true, onPath: true };
+        else k = { t: 'star', f, d: 0 };
+      } else k = { t: 'wall', f, d: rnd() < 0.5 ? 1 : -1, decoy: true };
+      if (k.decoy && onceP && rnd() < onceP) k.once = true;
+      marks.push(k);
+    }
+    return marks.length === faces(H).length;
   }
 
   // 始めの形 H0 から、毎手 H0 との差（違う立方体の数）が 1 ずつ増える手を w 回選ぶ。できなければ null。seq に手を入れる
@@ -334,14 +372,17 @@ function analyze(st) {
     if (o.exactO !== undefined && nO > o.exactO) return null;
     if (nO < (o.nOnce || 0)) for (const k of onceable.filter((x) => !x.once).sort(() => rnd() - 0.5)) { if (nO >= o.nOnce) break; k.once = true; nO++; }
     cand.pop();   // 最後はゴールのマス（その手前の壁は残す）
+    // 全部の面に印（o.decoys === 'all'）: 星は 1 つの面に印 1 つになるよう、道の上の印のない黄の面にだけ置く
+    if (o.decoys === 'all') { const fs = new Set(marks.map((k) => k.f.join())); for (let x = cand.length - 1; x >= 0; x--) if (cand[x].wall || fs.has(cand[x].f.join()) || (cand[x].f[1] === i && cand[x].f[2] === j)) cand.splice(x, 1); }
     if (cand.length < nStars) return null;
     const pickS = [];
     while (pickS.length < nStars) { const c = cand[ri(cand.length)]; if (!pickS.includes(c)) pickS.push(c); }
     if (starWall && nStars && !pickS.some((c) => c.wall)) return null;
-    // おとり（o.decoys = 個数か 'full'）: 解く道の外のマスと壁に、使わない印を置く。置いたあとも最短が w のままかは、最後の solve が確かめる
-    if (o.decoys) addDecoys(o, rnd, ri, H, marks, seenC, dirsAt, visit, [i, j]);
+    // おとり（o.decoys = 個数か 'full'。'all' は下の fillAll）: 解く道の外のマスと壁に、使わない印を置く。置いたあとも最短が w のままかは、最後の solve が確かめる
+    if (o.decoys && o.decoys !== 'all') addDecoys(o, rnd, ri, H, marks, seenC, dirsAt, visit, [i, j]);
     marks.push({ t: 'goal', f: [0, i, j, H[i * B + j]], d: 0 });
     for (const c of pickS) marks.push({ t: 'star', f: c.f, d: 0 });
+    if (o.decoys === 'all' && !fillAll(o, rnd, ri, H, marks, seenC, dirsAt, visit)) return null;
     // 手をさかのぼって、始めの形のときの印の位置にする
     let back = { h: H, marks };
     for (let n = seq.length - 1; n >= 0; n--) back = CF.apply(back, CF.inverse(seq[n]));
@@ -355,6 +396,9 @@ function analyze(st) {
     const oi = (key, k) => { if (k.once) (once[key] = once[key] || []).push(st[key].length - 1); if (k.decoy) (dec[key] = dec[key] || []).push(st[key].length - 1); };
     // 始めの形に戻したとき、立方体の外の面や、高さが合わない面に来るおとりは捨てる
     back.marks = back.marks.filter((k) => !k.decoy || rand || (k.f[0] ? k.f[1] === (k.f[0] === 1 ? A : B) : k.f[3] === C));
+    // 全部の面に印: 近道ができたら、その近道で使ったおとりを変えて探し直す（o.repairs 回まで）。最短が w になったら、最後の solve は省く
+    let checked = false;
+    if (o.decoys === 'all') { if (!repairAll(o, rnd, ri, back, w)) return null; checked = true; }
     for (const k of back.marks) {
       if (k.t === 'start') st.start = [k.f[1], k.f[2], k.d];
       else if (k.t === 'goal') st.goal = [k.f[1], k.f[2]];
@@ -368,10 +412,44 @@ function analyze(st) {
     if (Object.keys(once).length) st.once = once;
     if (bad || (!rand && back.marks.some((k) => k.f[0] === 0 && k.f[3] !== C))) return null;
     if (Object.keys(dec).length) st._dec = dec;
-    const m = solve(st, w);
+    const m = checked ? w : solve(st, w);
     if (o.dbg) console.log(w, m, JSON.stringify(st));
     if (m !== w) return null;
     return st;
+  }
+
+  // 全部の面に印の面（back は始めの形の状態）で、w 手より短い解があれば、その解の歩く道で使ったおとりを変える。
+  // 道の外の黄は種類と向きを選び直し、壁は向きを逆に、道の上の「通る向きのまま」の矢印は星にする。使ったおとりがなければあきらめる
+  function repairAll(o, rnd, ri, back, w) {
+    const tops = (o.decoyKinds || ['turn', 'spring', 'rturn']).filter((k) => k !== 'wall');
+    for (let n = 0; n <= (o.repairs != null ? o.repairs : 30); n++) {
+      const mv = solveMoves(back, w);
+      if (!mv) return false;
+      if (mv.length === w) return true;
+      let s = back;
+      for (const m of mv) s = CF.apply(s, m);
+      const { h, marks } = s, B = CF.B, used = new Set();
+      for (const p of CF.walk(s).paths) {
+        for (let x = 0; x < p.length; x++) {
+          const c = p[x];
+          marks.forEach((k, y) => { if ((k.t === 'turn' || k.t === 'spring' || k.t === 'rturn') && k.f[1] === c.i && k.f[2] === c.j) used.add(y); });
+          if (!x || c.jump) continue;
+          const q = p[x - 1], df = h[c.i * B + c.j] - h[q.i * B + q.j];
+          const f = Math.abs(df) === 1 && CF.wallFace(h, q.i, q.j, q.d, df);
+          if (f) marks.forEach((k, y) => { if (k.t === 'wall' && CF.same(k.f, f)) used.add(y); });
+        }
+      }
+      const dec = [...used].filter((y) => back.marks[y].decoy);
+      if (!dec.length) return false;
+      back.marks = back.marks.slice();
+      for (const y of dec) {
+        const k = back.marks[y];
+        if (k.t === 'wall') back.marks[y] = { ...k, d: -k.d };
+        else if (k.onPath) back.marks[y] = { t: 'star', f: k.f, d: 0 };
+        else { const t = tops[ri(tops.length)]; back.marks[y] = { ...k, t, d: t === 'rturn' ? (rnd() < 0.5 ? 1 : -1) : ri(4) }; }
+      }
+    }
+    return false;
   }
 
   // ---- ボール 2 個の面（o.balls === 2）。o.colored なら色つきゴール 2 つ、そうでなければ共通のゴール 1 つ ----
@@ -619,7 +697,7 @@ function analyze(st) {
 
   const cnt = (x) => x.turns.length + x.walls.length + (x.springs || []).length + (x.rturns || []).length;
 
-  return { oncesNeeded, oncesAllNeeded, solve, solveState, solveMoves, solSet, pinKind, starKind, allNeeded, wallsNeeded, parts, analyze, attempt, sieve, lab, cnt, candidate, setDeadline, TIMEOUT, dropAt };
+  return { neededAny, faces, oncesNeeded, oncesAllNeeded, solve, solveState, solveMoves, solSet, pinKind, starKind, allNeeded, wallsNeeded, parts, analyze, attempt, sieve, lab, cnt, candidate, setDeadline, TIMEOUT, dropAt };
   }
   if (typeof module !== 'undefined') module.exports = create;
   else root.CFGen = create;
