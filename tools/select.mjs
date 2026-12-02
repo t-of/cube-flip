@@ -19,11 +19,11 @@ const ROOT = join(HERE, '..');
 // ---- 章（本編）。recipes=使うレシピ、boxes=箱（省くと全部）、start=cube なら立方体だけ、hard=激ムズ（おとり可・U=1 優先・hard の重み）----
 const CHAPTERS = [
   { id: 'ch1', label: '基本', free: true, n: 25, recipes: ['basic'], boxes: ['2x2x2', '2x2x3', '2x3x3', '3x3x3'], start: 'cube' },
-  { id: 'ch2', label: '釘', free: true, n: 30, recipes: ['pin'] },
-  { id: 'ch3', label: '★', n: 30, recipes: ['star'] },
-  { id: 'ch4', label: '≫', n: 30, recipes: ['spring'] },
-  { id: 'ch5', label: '↻', n: 30, recipes: ['rturn'] },
-  { id: 'ch6', label: '消', n: 30, recipes: ['once'] },
+  { id: 'ch2', label: '釘', free: true, n: 30, recipes: ['pin', 'pin-intro'] },
+  { id: 'ch3', label: '★', n: 30, recipes: ['star', 'star-intro'] },
+  { id: 'ch4', label: '≫', n: 30, recipes: ['spring', 'spring-intro'] },
+  { id: 'ch5', label: '↻', n: 30, recipes: ['rturn', 'rturn-intro'] },
+  { id: 'ch6', label: '消', n: 30, recipes: ['once', 'once-intro'] },
   { id: 'ch7', label: '●●', n: 30, recipes: ['ball2', 'ball2c', 'ball2avoid'] },
   { id: 'ch8', label: '高', n: 30, recipes: ['tall', 'combo'], boxes: ['3x3x4', '3x4x4'] },
   { id: 'ch9', label: '大', n: 30, recipes: ['combo', 'hard'], boxes: ['4x4x4'] },

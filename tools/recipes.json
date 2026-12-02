@@ -1,6 +1,11 @@
 {
 "_doc": "mass.mjs の作る設定（章のねらいごと）。boxes=箱（重みは同じ箱を並べて付ける）、start=cube|rand|both、w=最短手数 [最少,最多]（wBy で箱ごとに上書き）、counts=仕掛けの数の範囲 {pins,stars,springs,rturns,onces}、combo={pick:[最少,最多],of:[…]} なら of から pick 種だけ選ぶ、minT=曲がる矢印の最少数、lenSpan=道の長さのばらつき、revisit=通り直し、mono=長い手数の作り方（省くと w>10 で使う）、decoys=おとり（数の範囲か 'full'）・decoyKinds・decoyWalls・decoyOnce、uniq=答えが 1 つのものだけ残す、balls/goals(shared|color|mix)/avoid=ボール 2 個、timeoutMs=1 面の打ち切り",
 "recipes": {
+ "pin-intro": { "desc": "釘の章の入り（1〜3 手）", "boxes": [[3,3,3]], "start": "both", "w": [1, 3], "counts": { "pins": [1, 1] }, "minT": [0, 2], "lenSpan": 5 },
+ "star-intro": { "desc": "星の章の入り（1〜3 手）", "boxes": [[3,3,3]], "start": "both", "w": [1, 3], "counts": { "stars": [1, 1] }, "minT": [0, 2], "lenSpan": 5 },
+ "spring-intro": { "desc": "ばねの章の入り（1〜3 手）", "boxes": [[3,3,3]], "start": "both", "w": [1, 3], "counts": { "springs": [1, 1] }, "minT": [0, 2], "lenSpan": 5 },
+ "rturn-intro": { "desc": "右左の章の入り（1〜3 手）", "boxes": [[3,3,3]], "start": "both", "w": [1, 3], "counts": { "rturns": [1, 1] }, "minT": [0, 1], "lenSpan": 5 },
+ "once-intro": { "desc": "消える印の章の入り（1〜2 手）", "boxes": [[3,3,3]], "start": "rand", "w": [1, 2], "counts": { "onces": [1, 1] }, "revisit": true, "minT": [0, 2], "lenSpan": 6 },
  "basic": { "desc": "基本（曲がる矢印と壁だけ）", "boxes": [[2,2,2],[2,2,3],[2,3,3],[3,3,3],[3,3,3]], "start": "both", "w": [1, 7], "minT": [1, 3], "lenSpan": [4, 7] },
  "tall": { "desc": "高い箱（基本の仕掛けのまま）", "boxes": [[3,3,4],[3,3,4],[3,4,4]], "start": "rand", "w": [5, 12], "minT": [2, 4], "lenSpan": 8 },
  "pin": { "desc": "釘", "boxes": [[3,3,3],[3,3,4]], "start": "both", "w": [4, 9], "counts": { "pins": [1, 2] }, "minT": [1, 3], "lenSpan": 7 },
