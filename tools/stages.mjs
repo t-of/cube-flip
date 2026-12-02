@@ -7,12 +7,13 @@ import { writeFileSync } from 'node:fs';
 import { loadCF, readStages, STAGES_FILE } from './load.mjs';
 const require = createRequire(import.meta.url);
 
-// 1 面 1 行で書く（差分が読みやすい）
-export function writeStages(json) {
+// 1 面 1 行で書く（差分が読みやすい）。章の free（無料）・proto（試作）は付いているときだけ書く
+export function writeStages(json, file = STAGES_FILE) {
+  const flags = (c) => (c.free ? ', "free": true' : '') + (c.proto ? ', "proto": true' : '');
   const out = '{\n"chapters": [\n' + json.chapters.map((c) =>
-    ` { "id": ${JSON.stringify(c.id)}, "name": ${JSON.stringify(c.name)}, "label": ${JSON.stringify(c.label || c.name)}, "stages": [\n` +
+    ` { "id": ${JSON.stringify(c.id)}, "name": ${JSON.stringify(c.name)}, "label": ${JSON.stringify(c.label || c.name)}${flags(c)}, "stages": [\n` +
     c.stages.map((s) => '  ' + JSON.stringify(s)).join(',\n') + '\n ] }').join(',\n') + '\n]\n}\n';
-  writeFileSync(STAGES_FILE, out);
+  writeFileSync(file, out);
 }
 
 const idNo = (id) => Number(/^s(\d+)$/.exec(id)?.[1] ?? 0);
@@ -62,7 +63,7 @@ export function checkStages() {
       seen.add(st.id);
       if (!validSize(st.size)) return ng(`${where} size が無い`);
       CF.useStage(st);
-      const d = G.solve(st);
+      const d = G.solve(st, Math.max(16, (st.best || 0) + 2));   // 激ムズは 30 手まであるので、best より少し先まで探す
       if (d !== st.best) ng(`${where} 最短 ${d} と best ${st.best} が合わない`);
     });
   }

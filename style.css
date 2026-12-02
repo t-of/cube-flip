@@ -72,6 +72,7 @@ button { font: inherit; color: inherit; }
 .sets { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding-top: 6px; }
 .sets button { min-width: 44px; min-height: 36px; white-space: nowrap; padding: 0 8px; border-radius: 10px; border: 2px solid #3a3a52; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
 .sets button[aria-pressed="true"] { background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
+.sets__sep { flex-basis: 100%; text-align: center; font-size: 12px; opacity: .6; }
 
 /* 実験の画面 */
 .lab { padding: 6px 0; font-size: 14px; }
@@ -103,6 +104,7 @@ button { font: inherit; color: inherit; }
 .list__bar .icon { margin: 0; }
 .list__body { flex: 1; overflow-y: auto; padding: 0 12px 24px; overscroll-behavior: contain; }
 .list__set { margin: 16px 0 8px; font-size: 18px; }
+.list__group { margin: 28px 0 0; padding-top: 12px; border-top: 1px solid #3a3a52; font-size: 14px; opacity: .7; }
 .list__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
 .card { position: relative; padding: 4px; border: 2px solid #2a2a3c; border-radius: 12px; background: #11111c; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .card img { width: 100%; height: auto; display: block; border-radius: 8px; }

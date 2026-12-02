@@ -261,14 +261,14 @@
   }
 
   // 面のデータは stages.json（章ごと。面は id・size [a,b,c]・best などを持つ）。
-  // loadStages(json) で SETS（キーは章の名前。{ id, label, stages }）と CHAPTERS（章の並び）に入れる。
+  // loadStages(json) で SETS（キーは章の名前。{ id, label, stages, free（無料）, proto（試作）}）と CHAPTERS（章の並び）に入れる。
   const SETS = {};
   const CHAPTERS = [];
   function loadStages(json) {
     for (const k of Object.keys(SETS)) delete SETS[k];
     CHAPTERS.length = 0;
     for (const c of json.chapters) {
-      SETS[c.name] = { id: c.id, label: c.label || c.name, stages: c.stages };
+      SETS[c.name] = { id: c.id, label: c.label || c.name, stages: c.stages, free: !!c.free, proto: !!c.proto };
       CHAPTERS.push(c.name);
     }
     return SETS;

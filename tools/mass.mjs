@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
@@ -255,4 +255,6 @@ async function main() {
   if (names.length > 1) for (const r of res) console.log(r.recipe.padEnd(11), String(r.fresh).padStart(6), '件', (r.fresh / r.minutes).toFixed(1), '件/分');
 }
 
-if (isMainThread) main(); else worker();
+// select.mjs などから canonKey を読むときは、何も動かさない
+if (!isMainThread) worker();
+else if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main();

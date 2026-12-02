@@ -1,0 +1,8 @@
+{
+"_doc": "select.mjs の難しさの点（仮の重み。オーナーの 5 段の評価で直す）。点 = Σ 重み × 正規化した値（0〜1、1 ほど難しい）。正規化: d = d / norm.d、guess = -log10(guess) / norm.guess（低いほど難しい）、near = log10(1 + near) / norm.near、greedy = 欲ばりで解けなければ 1、rev = rev / norm.rev、marks = marks / norm.marks（どれも 1 で頭打ち）。normal はふつうの章、hard は激ムズの章（決定 5: 手数でなく当てずっぽう率・惜しい形・欲ばりで測る）",
+"norm": { "d": 30, "guess": 5, "near": 5, "rev": 15, "marks": 25 },
+"weights": {
+ "normal": { "d": 0.3, "guess": 0.3, "near": 0.15, "greedy": 0.1, "rev": 0.1, "marks": 0.05 },
+ "hard": { "d": 0.05, "guess": 0.4, "near": 0.3, "greedy": 0.2, "rev": 0.05, "marks": 0 }
+}
+}

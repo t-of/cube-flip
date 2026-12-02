@@ -84,7 +84,7 @@ if (process.argv[2] === 'gen') {
   for (const [name, set] of Object.entries(CF.SETS)) {
     set.stages.forEach((st, n) => {
       useSize(...CF.dims(st));
-      const d = solve(st);
+      const d = solve(st, Math.max(16, st.best + 2));
       const ok = d > 0 && allNeeded(st, d), wn = wallsNeeded(st, d);
       if (d !== st.best) bad++;
       const nm = (st.turns || []).length + (st.walls || []).length + (st.springs || []).length + (st.rturns || []).length;

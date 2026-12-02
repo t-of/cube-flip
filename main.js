@@ -88,11 +88,14 @@ function chooseSet(name) {
   if (name === LAB && !stages().length) return labMake();
   loadStage(0);
 }
-// 組のボタンは stages.json の章から作る（最後に実験）
+// 組のボタンは stages.json の章から作る（本編の章、「試作」の見出し、試作の章、最後に実験）
+const PROTO = '試作';
+const isFirstProto = (name) => name !== LAB && CF.SETS[name].proto && CF.CHAPTERS.find((c) => CF.SETS[c].proto) === name;
 function buildSets() {
   const root = $('sets');
   root.innerHTML = '';
   for (const name of [...CF.CHAPTERS, LAB]) {
+    if (isFirstProto(name)) { const sep = document.createElement('span'); sep.className = 'sets__sep'; sep.textContent = PROTO; root.append(sep); }
     const b = document.createElement('button');
     b.dataset.set = name;
     b.textContent = name === LAB ? LAB : CF.SETS[name].label;
@@ -821,6 +824,7 @@ let listBuilt = false;
 function buildList() {
   const root = $('listBody');
   for (const { name, label } of listSets()) {
+    if (isFirstProto(name)) { const g = document.createElement('h2'); g.className = 'list__group'; g.textContent = PROTO; root.append(g); }
     const sec = document.createElement('section');
     const hd = document.createElement('h2'); hd.className = 'list__set'; hd.textContent = label;
     const grid = document.createElement('div'); grid.className = 'list__grid';
@@ -870,5 +874,5 @@ fetch('./stages.json').then((r) => r.json()).then((json) => {
   CF.loadStages(json);
   CF.SETS[LAB] = { id: 'lab', label: LAB, stages: [] };
   buildSets();
-  chooseSet(CF.CHAPTERS.includes('3') ? '3' : CF.CHAPTERS[0]);
+  chooseSet(CF.CHAPTERS[0]);
 });
