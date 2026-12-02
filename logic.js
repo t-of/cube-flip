@@ -260,108 +260,26 @@
     return { h, marks };
   }
 
-  // 組の箱の大きさ [a, b, c]（n か size で書く）
-  const dims = (set) => set.size || [set.n, set.n, set.n];
+  // 面のデータは stages.json（章ごと。面は id・size [a,b,c]・best などを持つ）。
+  // loadStages(json) で SETS（キーは章の名前。{ id, label, stages }）と CHAPTERS（章の並び）に入れる。
+  const SETS = {};
+  const CHAPTERS = [];
+  function loadStages(json) {
+    for (const k of Object.keys(SETS)) delete SETS[k];
+    CHAPTERS.length = 0;
+    for (const c of json.chapters) {
+      SETS[c.name] = { id: c.id, label: c.label || c.name, stages: c.stages };
+      CHAPTERS.push(c.name);
+    }
+    return SETS;
+  }
+  // 面の箱の大きさ [a, b, c]
+  const dims = (st) => st.size;
+  // 面を読み込むとき、まず箱の大きさを合わせる
+  const useStage = (st) => setSize(...st.size);
 
-  // ステージの組。キーは表示名、n（n×n×n）か size（[a,b,c]）は箱の大きさ。tools/solve.mjs で最短手数を確かめた（best）。
-  const SETS = {
-    '2': { n: 2, stages: [
-      { start: [0,1,0], goal: [1,0], turns: [[1,1,1]], walls: [['p',1,2,'up'],['c',1,2,'down']], best: 1 },
-      { start: [0,0,0], goal: [0,1], turns: [[1,0,3],[1,1,0]], walls: [['p',0,2,'up'],['p',1,2,'down']], best: 2 },
-      { start: [0,1,1], goal: [1,1], turns: [[0,0,0],[1,0,3]], walls: [['c',0,2,'down'],['p',0,2,'up']], best: 3 },
-      { start: [0,0,1], goal: [1,0], turns: [[0,1,2],[1,1,3]], walls: [['c',0,2,'up'],['p',1,1,'up'],['c',1,1,'down']], best: 4 },
-      { start: [0,1,0], goal: [0,0], turns: [[1,1,3],[1,0,0]], walls: [['c',1,1,'down'],['p',0,2,'down']], best: 5 },
-    ] },
-    '3': { n: 3, stages: [
-      { start: [2,1,3], goal: [0,0], turns: [[2,2,0],[0,2,3]], walls: [['p',2,3,'down']], best: 2 },
-      { start: [2,0,2], goal: [2,1], turns: [[0,0,1],[0,2,0],[2,2,1]], walls: [['p',2,3,'down']], best: 3 },
-      { start: [2,0,1], goal: [0,2], turns: [[2,2,0]], walls: [['c',2,3,'down']], best: 4 },
-      { start: [2,2,2], goal: [1,0], turns: [[0,2,1],[0,0,0]], walls: [['p',2,2,'up'],['c',0,3,'down']], best: 5 },
-      { start: [1,2,2], goal: [1,0], turns: [[2,2,3],[2,0,0]], walls: [['p',2,2,'up'],['c',2,2,'down']], best: 7 },
-      { start: [1,1,2], goal: [2,2], turns: [[0,1,3],[0,2,2]], walls: [['p',1,2,'up'],['p',2,2,'down']], best: 10 },
-      { start: [0,2,0], goal: [0,1], turns: [[2,2,1],[2,1,0]], walls: [['p',2,1,'up'],['p',1,1,'down']], best: 14 },
-    ] },
-    '3+': { n: 3, stages: [
-      { start: [1,1,0], goal: [1,0], turns: [[0,1,1],[0,2,2],[2,2,1],[2,0,2]], walls: [['p',1,3,'up'],['c',0,3,'up'],['c',2,3,'up']], best: 5 },
-      { start: [1,1,0], goal: [1,2], turns: [[0,1,3],[0,0,0],[2,0,3],[2,2,2]], walls: [['p',1,3,'up'],['p',0,3,'up'],['c',2,2,'up']], best: 7 },
-      { start: [1,1,3], goal: [2,1], turns: [[1,2,2],[0,2,1],[0,0,0],[2,0,3]], walls: [['c',1,2,'up'],['p',2,2,'up'],['c',0,3,'up'],['p',0,3,'up']], best: 9 },
-      { start: [0,0,1], goal: [1,0], turns: [[0,2,0],[2,2,3],[2,0,0]], walls: [['c',0,3,'down'],['c',0,2,'up'],['c',2,2,'up'],['p',0,3,'down']], best: 11 },
-      { start: [2,0,0], goal: [2,1], turns: [[1,0,3],[1,1,0],[0,1,3],[0,2,0],[2,2,1]], walls: [['c',0,2,'up'],['p',2,1,'up'],['c',2,1,'down']], best: 13 },
-      { start: [0,1,3], goal: [1,0], turns: [[0,2,0],[2,2,1],[2,0,0]], walls: [['c',0,2,'up'],['p',2,1,'down'],['c',2,1,'down'],['c',2,2,'up']], best: 14 },
-    ] },
-    // 3×3×4。始めの形はランダムな平面分割（h0）。印の位置は h0 の形のときの位置
-    '34': { size: [3, 3, 4], stages: [
-      { h0: [4,3,1,4,3,1,4,2,1], start: [2,1,3], goal: [0,1], turns: [[2,2,0],[0,2,3]], walls: [['c',2,1,'up',3],['p',2,1,'down',3],['c',0,2,'up',2]], best: 4 },
-      { h0: [3,2,1,3,2,0,2,2,0], start: [2,0,0], goal: [0,1], turns: [[1,0,1],[1,2,2],[0,2,1]], walls: [['c',1,3,'up',1],['c',0,3,'down',1]], best: 6 },
-      { h0: [4,4,4,4,3,2,4,3,1], start: [1,1,1], goal: [0,0], turns: [[1,2,0],[0,2,3]], walls: [['p',2,2,'down',2],['c',0,3,'down',3],['c',0,4,'up',3]], best: 8 },
-      { h0: [4,4,4,4,4,4,4,4,3], start: [1,1,0], goal: [0,0], turns: [[2,1,1],[2,2,0],[0,2,1]], walls: [['p',2,3,'up',3],['c',0,4,'up',3]], best: 9 },
-    ] },
-    // 釘（pins）の列は高さを変えられない。始めの形は h0
-    '釘': { n: 3, stages: [
-      { h0: [3,3,3,3,3,1,3,3,0], pins: [[1,1]], start: [1,1,2], goal: [2,1], turns: [[0,1,3],[0,0,0],[2,0,3]], walls: [['p',0,3,'up',3]], best: 2 },
-      { h0: [3,3,2,3,3,2,3,2,2], pins: [[2,0]], start: [0,1,1], goal: [2,0], turns: [[0,2,2],[2,2,3]], walls: [['p',2,3,'down',0],['c',2,3,'down',1]], best: 3 },
-      { h0: [3,3,1,3,3,0,3,3,0], pins: [[2,1]], start: [0,2,2], goal: [2,1], turns: [[2,2,3]], walls: [['c',2,3,'up',2]], best: 5 },
-      { h0: [3,3,3,3,3,3,0,0,0], pins: [[1,2]], start: [1,2,0], goal: [0,2], turns: [[2,2,3],[2,0,0],[1,0,1],[1,1,2],[0,1,1]], walls: [['p',2,3,'down',2],['c',2,3,'down',0]], best: 7 },
-      { h0: [3,3,3,3,1,0,3,1,0], pins: [[0,2]], start: [0,1,1], goal: [0,0], turns: [[0,2,0],[2,2,3],[2,0,2]], walls: [['p',2,3,'down',1],['c',2,3,'down',1]], best: 8 },
-    ] },
-    // 星（stars）を全部取るまでゴールは閉じている。星は上面 [i,j]、壁 ['p'|'c', 列, 段, 平面]
-    '星': { n: 3, stages: [
-      { h0: [3,3,3,3,3,1,2,2,1], start: [1,2,2], goal: [2,0], turns: [[2,2,1]], walls: [['c',2,1,'down',3],['c',2,2,'down',2]], stars: [['c',2,1,3]], best: 3 },
-      { h0: [3,3,3,3,3,3,2,2,2], start: [0,2,2], goal: [2,2], walls: [['p',2,2,'down',3]], stars: [['p',2,2,3]], best: 4 },
-      { h0: [3,3,2,2,2,1,2,1,1], start: [1,2,2], goal: [0,2], turns: [[2,2,1],[2,0,0],[0,0,1]], walls: [['c',2,3,'down',0]], stars: [[0,0]], best: 6 },
-      { h0: [3,3,2,3,2,2,3,2,2], start: [2,1,3], goal: [2,0], turns: [[2,2,0],[0,2,3],[0,0,2]], walls: [['p',2,2,'up',3]], stars: [[1,0]], best: 7 },
-      { h0: [3,3,3,3,2,2,2,2,1], start: [1,2,0], goal: [0,0], turns: [[2,2,1],[2,0,2]], walls: [['c',2,1,'down',3],['c',2,2,'down',2]], stars: [['c',2,1,3]], best: 8 },
-    ] },
-    // ばね（springs）は 1 マスとばして 2 マス先へ。高さの差は問わない。springs は turns と同じ書き方
-    'ばね': { n: 3, stages: [
-      { springs: [[2,2,1]], start: [1,2,2], goal: [2,0], best: 2 },
-      { turns: [[1,0,0],[2,0,1]], walls: [['c',1,3,'up'],['c',2,3,'down']], springs: [[1,2,1]], start: [1,1,1], goal: [2,2], best: 3 },
-      { h0: [3,3,1,3,3,0,2,0,0], turns: [[1,2,2],[2,2,1]], springs: [[1,0,1]], start: [1,1,3], goal: [2,0], best: 4 },
-      { h0: [3,3,3,3,3,2,1,0,0], turns: [[0,1,2],[1,1,1]], springs: [[2,1,0]], start: [2,2,1], goal: [1,0], best: 6 },
-      { turns: [[2,0,0]], springs: [[2,2,3]], start: [0,2,0], goal: [1,0], best: 10 },
-    ] },
-    // 右左（rturns）は向きが変わらず、今の進み方から右（'R'）か左（'L'）へ曲がる。turns と見分けるのが考えどころ
-    '右左': { n: 3, stages: [
-      { walls: [['c',2,3,'up']], rturns: [[2,0,'R']], start: [2,2,1], goal: [1,0], best: 2 },
-      { h0: [3,3,2,3,2,2,2,2,2], turns: [[2,2,0]], walls: [['c',2,2,'up',3],['p',2,2,'down',3]], rturns: [[0,2,'L']], start: [2,0,1], goal: [0,0], best: 4 },
-      { h0: [2,2,0,2,2,0,2,2,0], turns: [[0,2,2]], walls: [['c',0,2,'up',2]], rturns: [[2,2,'R']], start: [0,0,1], goal: [2,1], best: 6 },
-      { h0: [3,3,3,3,3,1,3,2,0], turns: [[0,1,2],[2,1,3]], walls: [['p',1,2,'up',3]], rturns: [[0,0,'R']], start: [1,0,0], goal: [2,2], best: 8 },
-      { h0: [3,3,3,3,3,2,3,2,2], turns: [[0,2,3],[0,0,2]], walls: [['c',2,2,'down',3],['c',0,2,'down',3]], rturns: [[2,2,'L']], start: [2,0,3], goal: [1,0], best: 10 },
-    ] },
-    // 消える印（once）: 1 回使うと消える印。once の番号は各配列の何番目か。同じマスを 2 回通る道（交差）ができる。印の種類・数は後ろほど増える
-    '消': { n: 3, stages: [
-      { turns: [[0,1,3],[0,0,1],[0,2,0]], walls: [['p',1,3,'down']], once: { turns: [0] }, start: [2,1,0], goal: [1,2], best: 2 },
-      { turns: [[0,2,3]], walls: [['p',1,3,'up']], rturns: [[0,1,'R']], once: { walls: [0], rturns: [0] }, start: [1,1,0], goal: [0,0], best: 4 },
-      { turns: [[2,1,1],[2,0,3],[2,2,0]], walls: [['c',0,3,'down']], springs: [[0,1,0]], once: { springs: [0], turns: [0] }, start: [0,2,1], goal: [1,2], best: 5 },
-      { turns: [[2,2,2],[0,2,1]], walls: [['p',2,2,'up'],['c',0,3,'down']], springs: [[1,0,1]], rturns: [[1,2,'R']], once: { rturns: [0], turns: [0], walls: [1] }, start: [1,1,3], goal: [0,1], best: 5 },
-      { turns: [[2,0,3],[2,2,2]], walls: [['c',2,2,'up'],['p',2,2,'down']], springs: [[0,1,0]], rturns: [[2,1,'R']], once: { springs: [0], rturns: [0], walls: [1] }, start: [1,1,2], goal: [1,2], best: 5 },
-      { turns: [[1,0,0],[2,2,2]], walls: [['c',1,3,'up'],['p',0,3,'up'],['c',2,2,'down'],['p',2,2,'down'],['p',2,3,'up']], springs: [[1,2,1]], rturns: [[2,0,'L']], once: { springs: [0], walls: [2,4] }, start: [1,1,1], goal: [0,2], best: 6 },
-    ] },
-    // 4×4×4 で印の多い面（印 9〜16 個、tools/many.mjs で実験の生成から作った）
-    '多': { size: [4, 4, 4], stages: [
-      { h0: [4,4,4,4,4,4,4,4,4,4,4,3,3,3,3,3], start: [1,2,2], goal: [0,1], turns: [[0,2,1],[0,3,2],[3,3,1],[3,0,2],[0,0,1]], walls: [['c',0,4,'up',4],['p',3,3,'up',4],['c',3,3,'up',4],['p',0,4,'up',3]], best: 4 },
-      { h0: [4,4,4,3,4,4,4,3,4,4,2,0,4,4,1,0], start: [1,2,3], goal: [3,2], turns: [[3,0,3],[3,1,0],[2,1,3],[2,3,2],[3,3,3]], walls: [['c',2,3,'down',2],['c',2,2,'down',3],['p',3,1,'up',2],['c',3,1,'up',3]], springs: [[1,0,0]], best: 4 },
-      { h0: [4,4,4,3,4,4,4,3,4,4,4,3,4,4,3,0], start: [2,1,3], goal: [0,3], turns: [[2,0,2],[3,0,3],[2,2,1],[2,3,2]], walls: [['p',2,4,'up',3],['c',2,4,'down',3],['p',3,4,'up',0]], springs: [[1,0,0]], rturns: [[3,2,'L']], stars: [['p',3,4,0]], best: 4 },
-      { h0: [4,4,4,4,4,4,4,4,4,4,4,1,3,2,2,1], start: [0,2,1], goal: [2,1], turns: [[0,0,0],[1,3,2],[3,3,1],[3,2,0],[2,2,3]], walls: [['c',1,4,'up',4],['p',3,3,'down',2],['c',3,3,'up',1],['p',2,4,'up',3]], springs: [[0,3,3]], rturns: [[1,0,'L']], best: 5 },
-      { h0: [4,4,4,4,4,4,4,3,4,4,3,2,4,4,3,0], start: [1,0,0], goal: [0,0], turns: [[2,1,2],[1,1,1],[3,2,2],[2,2,3],[2,3,2],[0,3,1]], walls: [['c',1,4,'up',3],['p',2,2,'down',4],['p',3,3,'down',2],['c',0,4,'down',4]], springs: [[1,2,2]], rturns: [[2,0,'L']], best: 6 },
-      { h0: [4,4,4,4,4,4,4,4,4,4,4,3,4,4,3,3], start: [3,2,2], goal: [2,0], turns: [[0,2,1],[2,3,0],[1,3,1],[3,0,0]], walls: [['p',3,3,'up',4],['c',1,4,'down',4],['p',1,4,'up',4],['p',0,4,'down',4]], springs: [[2,2,0],[0,3,0]], rturns: [[1,1,'L'],[3,1,'R']], best: 6 },
-      { h0: [4,4,4,4,4,4,4,4,4,4,4,3,3,3,3,0], start: [1,1,1], goal: [0,1], turns: [[3,3,3],[3,2,2],[2,1,2],[3,1,3],[3,0,2],[0,0,1]], walls: [['c',1,4,'up',4],['c',3,1,'up',3],['p',2,2,'down',4],['c',2,3,'up',4],['p',0,4,'up',3]], springs: [[1,3,2]], rturns: [[2,2,'L']], best: 7 },
-      { h0: [4,4,4,4,4,4,4,4,4,4,4,3,4,3,3,3], start: [3,2,0], goal: [1,1], turns: [[0,2,0],[1,2,1],[1,3,0],[3,1,1],[3,0,0],[1,0,1]], walls: [['p',2,3,'down',4],['p',3,4,'down',2],['p',1,3,'up',4],['c',3,3,'down',4],['p',0,4,'down',4]], springs: [[2,2,0],[2,3,3]], rturns: [[2,1,'L']], best: 6 },
-      { h0: [4,4,4,4,4,4,4,2,4,4,4,0,4,4,2,0], start: [2,3,1], goal: [3,3], turns: [[0,2,1],[1,3,1],[0,0,1],[0,1,0],[2,1,3],[2,0,0],[3,0,1]], walls: [['c',2,2,'up',3],['p',3,4,'down',1],['c',3,4,'up',2],['c',3,3,'down',2],['c',3,2,'down',3]], springs: [[2,2,2],[1,2,1]], rturns: [[0,3,'R'],[1,0,'R']], best: 7 },
-    ] },
-    // ボール 2 個（starts・goals。tools/two.mjs で作った）。前半はゴール 1 つ（2 つとも同じゴールに着く）、後半は色つきゴール（ボールの色のゴールへ）。箱は 3×3×4
-    // 3 面目は、衝突を許せば 3 手で着く（避けるともう 1 手かかる）
-    '2個': { size: [3, 3, 4], stages: [
-      { h0: [4,4,4,4,4,3,4,3,3], starts: [[1,2,3],[0,2,3]], goals: [[1,0]], turns: [[0,0,0]], walls: [['c',1,4,'down',2]], best: 1 },
-      { h0: [4,4,4,4,4,4,4,4,3], starts: [[2,0,2],[1,2,0]], goals: [[0,1]], turns: [[0,0,1],[0,2,1]], walls: [['c',0,4,'down',3]], best: 2 },
-      { h0: [4,3,3,4,3,2,3,2,2], starts: [[0,1,1],[1,2,0]], goals: [[1,1]], turns: [[0,0,0],[2,0,1],[2,1,0]], walls: [['p',0,4,'up',2]], springs: [[0,2,3]], best: 4 },
-      { h0: [4,4,3,4,4,3,4,3,2], starts: [[0,2,3],[2,2,1]], goals: [[1,0,0],[2,0,1]], turns: [[0,0,0]], walls: [['c',0,4,'up',2]], best: 2 },
-      { h0: [4,4,4,4,3,3,2,1,1], starts: [[0,2,0],[2,0,1]], goals: [[0,1,0],[2,2,1]], turns: [[1,2,1],[1,0,2],[0,0,1]], walls: [['c',2,2,'up',1]], best: 3 },
-      { h0: [4,4,4,4,2,1,2,1,1], starts: [[2,0,2],[2,1,1]], goals: [[0,1,0],[1,1,1]], turns: [[0,0,1],[2,2,2],[1,2,3]], walls: [['c',0,4,'down',3]], stars: [['c',0,4,3]], best: 5 },
-    ] },
-  };
 
-  const api = { A, B, C, setSize, dims, SETS, DI, DJ, moves, apply, inverse, key, walk, wallFace, flipFaces, init, canRemove, canPlace, same, isPinned, setPins };
+  const api = { A, B, C, setSize, dims, useStage, loadStages, CHAPTERS, SETS, DI, DJ, moves, apply, inverse, key, walk, wallFace, flipFaces, init, canRemove, canPlace, same, isPinned, setPins };
   if (typeof module !== 'undefined') module.exports = api;
   else root.CF = api;
 })(typeof self !== 'undefined' ? self : this);

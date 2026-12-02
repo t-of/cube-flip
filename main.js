@@ -37,7 +37,7 @@ let ctx = cv.getContext('2d');   // 一覧のカードを描くときだけ、�
 const $ = (id) => document.getElementById(id);
 const K = Math.sqrt(3) / 2;
 
-let setName = '3';
+let setName = '3';   // 章の名前（stages.json の chapters[].name）
 let stageNo = 0;
 let st, h, marks, history, mode;  // mode: edit / walking / failed / cleared。marks は印（logic.js 冒頭）
 let anim = null;              // 裏返し { m, t0, prev（裏返す前の印）, moved（動いた印の番号） }
@@ -50,13 +50,22 @@ const px = (i, j) => (j - i) * K;
 const py = (i, j, z) => (i + j) / 2 - z;
 
 // 実験（setName が '実験'）の面は、作った面か記録から選んだ面 1 つだけの組
-CF.SETS['実験'] = { size: [3, 3, 3], stages: [] };
 const LAB = '実験';
+const LAB_SIZE = [3, 3, 3];
 const stages = () => CF.SETS[setName].stages;
+
+// 面の箱の大きさに合わせる。変わったら盤を描き直す
+function fit(size) {
+  const same = A === size[0] && B === size[1] && C === size[2];
+  CF.setSize(...size);
+  A = CF.A; B = CF.B; C = CF.C;
+  return !same;
+}
 
 function loadStage(n) {
   stageNo = n;
   st = stages()[n];
+  if (fit(st.size || LAB_SIZE)) resize();
   ({ h, marks } = CF.init(st));
   history = [];
   anim = null; walker = null;
@@ -68,8 +77,7 @@ function loadStage(n) {
 function chooseSet(name) {
   if (mode === 'walking' || anim) return;
   setName = name;
-  CF.setSize(...CF.dims(CF.SETS[name]));
-  A = CF.A; B = CF.B; C = CF.C;
+  fit((stages()[0] || {}).size || LAB_SIZE);
   document.querySelectorAll('#sets button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === name)));
   $('lab').hidden = $('labPlay').hidden = name !== LAB;
   if (name !== LAB) labStop();
@@ -79,7 +87,19 @@ function chooseSet(name) {
   if (name === LAB && !stages().length) return labMake();
   loadStage(0);
 }
-document.querySelectorAll('#sets button').forEach((b) => b.addEventListener('click', () => chooseSet(b.dataset.set)));
+// 組のボタンは stages.json の章から作る（最後に実験）
+function buildSets() {
+  const root = $('sets');
+  root.innerHTML = '';
+  for (const name of [...CF.CHAPTERS, LAB]) {
+    const b = document.createElement('button');
+    b.dataset.set = name;
+    b.textContent = name === LAB ? LAB : CF.SETS[name].label;
+    b.setAttribute('aria-pressed', 'false');
+    b.addEventListener('click', () => chooseSet(name));
+    root.append(b);
+  }
+}
 
 function ui() {
   $('stageNo').textContent = setName === LAB ? '実験' : `ステージ ${stageNo + 1}`;
@@ -492,7 +512,7 @@ function tick() {
     if (performance.now() - walker.t0 >= n * STEP + (walker.ok ? 0 : walker.out ? STEP + FALL : walker.hit ? hitEnd : 150)) {
       mode = walker.ok ? 'cleared' : 'failed';
       if (walker.ok && setName === LAB) labCleared();
-      else if (walker.ok) saveProgress(setName, stageNo, history.length);
+      else if (walker.ok) saveProgress(st.id, history.length);
       ui(); draw();
       return;
     }
@@ -635,9 +655,7 @@ $('labMake').addEventListener('click', labMake);
 function labPlay(rec) {
   labCur = rec;
   const set = CF.SETS[LAB];
-  set.size = rec.box; set.stages = [rec.st];
-  CF.setSize(...rec.box);
-  A = CF.A; B = CF.B; C = CF.C;
+  set.stages = [{ ...rec.st, size: rec.box }];
   setName = LAB;
   $('lab').hidden = $('labPlay').hidden = false;
   document.querySelectorAll('#sets button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === LAB)));
@@ -693,10 +711,12 @@ $('labClear').addEventListener('click', () => {
 });
 
 // ---- ステージ一覧: 始めの盤面を小さく描いたカードを、組ごとに並べる ----
-// 解いた記録は localStorage 'cube-flip.progress'（{ '組名/面の番号': 最少の手数 }。面の番号は 1 から）
+// 解いた記録は localStorage 'cube-flip.progress'（{ 面の id: 最少の手数 }）。昔の '組名/番号' のキーは読み捨てる
 let progress = load('progress', {});
-function saveProgress(name, n, moves) {
-  const k = `${name}/${n + 1}`;
+if (!progress || typeof progress !== 'object') progress = {};
+for (const k of Object.keys(progress)) if (k.includes('/')) delete progress[k];
+function saveProgress(k, moves) {
+  if (!k) return;
   if (progress[k] != null && progress[k] <= moves) return;
   progress[k] = moves;
   save('progress', progress);
@@ -709,10 +729,9 @@ function thumbOf(name, n) {
   if (thumbs.has(key)) return thumbs.get(key);
   const keep = { cv, ctx, view, A, B, C, st, h, marks, history, mode, anim, walker, shake, press };
   const pins = keep.st && keep.st.pins;
-  const set = CF.SETS[name];
-  CF.setSize(...CF.dims(set));
+  const s0 = CF.SETS[name].stages[n];
+  CF.useStage(s0);
   A = CF.A; B = CF.B; C = CF.C;
-  const s0 = set.stages[n];
   ({ h, marks } = CF.init(s0));
   st = s0; mode = 'edit'; anim = null; walker = null; shake = 0; history = [];
   const pad = 0.3, w = (A + B) * K + pad * 2, hh = (A + B) / 2 + C + pad * 2, d = 1;
@@ -724,13 +743,13 @@ function thumbOf(name, n) {
   let url = '';
   try { draw(); url = cv.toDataURL(); } finally {
     ({ cv, ctx, view, A, B, C, st, h, marks, history, mode, anim, walker, shake, press } = keep);
-    CF.setSize(...CF.dims(CF.SETS[setName]));
+    CF.setSize(A, B, C);
     CF.setPins(pins);
   }
   thumbs.set(key, { url, w: THUMB_W, h: Math.round(THUMB_W * hh / w) });
   return thumbs.get(key);
 }
-function listSets() { return [...document.querySelectorAll('#sets button')].filter((b) => b.dataset.set !== LAB).map((b) => ({ name: b.dataset.set, label: b.textContent })); }
+function listSets() { return CF.CHAPTERS.map((name) => ({ name, label: CF.SETS[name].label })); }
 let listBuilt = false;
 function buildList() {
   const root = $('listBody');
@@ -764,8 +783,8 @@ function openList() {
   if (mode === 'walking' || anim) return;
   if (!listBuilt) buildList();
   document.querySelectorAll('#listBody .card').forEach((b) => {
-    const k = `${b.dataset.set}/${+b.dataset.n + 1}`, m = progress[k];
-    const best = CF.SETS[b.dataset.set].stages[+b.dataset.n].best;
+    const s = CF.SETS[b.dataset.set].stages[+b.dataset.n], m = progress[s.id];
+    const best = s.best;
     b.querySelector('em').textContent = m == null ? '' : m <= best ? '♛' : '✓';
     b.classList.toggle('card--now', b.dataset.set === setName && +b.dataset.n === stageNo);
   });
@@ -779,4 +798,10 @@ $('listOpen').addEventListener('click', openList);
 $('listClose').addEventListener('click', closeList);
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('list').hidden) closeList(); });
 
-chooseSet('3');
+// 面のデータ（stages.json）を読んでから始める
+fetch('./stages.json').then((r) => r.json()).then((json) => {
+  CF.loadStages(json);
+  CF.SETS[LAB] = { id: 'lab', label: LAB, stages: [] };
+  buildSets();
+  chooseSet(CF.CHAPTERS.includes('3') ? '3' : CF.CHAPTERS[0]);
+});

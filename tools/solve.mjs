@@ -9,7 +9,8 @@
 //       uniq は「d 手で解ける形が 1 つだけ」のものに絞る。
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const CF = require('../logic.js');
+import { loadCF } from './load.mjs';
+const CF = loadCF();
 let A = 3, B = 3, C = 3;
 const useSize = (a, b = a, c = a) => { CF.setSize(a, b, c); A = a; B = b; C = c; };
 
@@ -81,8 +82,8 @@ if (process.argv[2] === 'gen') {
   let bad = 0;
   console.log('組 面  最短 best 状態 解ける形 当て率   惜しい 欲ばり 逆印 解d 印 全印必要 壁必須 釘 星');
   for (const [name, set] of Object.entries(CF.SETS)) {
-    useSize(...CF.dims(set));
     set.stages.forEach((st, n) => {
+      useSize(...CF.dims(st));
       const d = solve(st);
       const ok = d > 0 && allNeeded(st, d), wn = wallsNeeded(st, d);
       if (d !== st.best) bad++;

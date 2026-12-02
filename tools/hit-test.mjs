@@ -1,7 +1,8 @@
 // ボール 2 個の歩きの決まり（衝突・抜ける・色・ばね）を小さな盤で確かめる（開発用）。node tools/hit-test.mjs
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const CF = require('../logic.js');
+import { loadCF } from './load.mjs';
+const CF = loadCF();
 CF.setSize(3, 3, 3);
 let bad = 0;
 const t = (name, st, want) => {
@@ -28,12 +29,13 @@ t('1 個', { start: [0, 0, 0], goal: [2, 0] }, { ok: true });
 {
   const G = require('../gen.js')(CF);
   const set = CF.SETS['2個'];
-  CF.setSize(...CF.dims(set));
   set.stages.forEach((st, n) => {
+    CF.useStage(st);
     const d = G.solve(st, 12);
     if (d !== st.best) { bad++; console.log('NG 2個', n + 1, '最短', d, 'best', st.best); }
   });
   CF.collide = false;
+  CF.useStage(set.stages[2]);
   const free = G.solve(set.stages[2], 12);
   CF.collide = true;
   const okAvoid = free === set.stages[2].best - 1;
