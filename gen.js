@@ -8,18 +8,24 @@
 (function (root) {
   function create(CF) {
 // 立方体から maxD 手以内で、歩いてゴールできる最短手数（なければ -1）
+// 印の位置は高さ h だけで決まるので、同じ形かどうかは h だけで見る。新しい形のときだけ apply で印を動かす
+// （隣を全部 apply して key を作っていた昔の版と同じ結果で、数倍速い）
+let deadline = 0, tickN = 0;
+const TIMEOUT = { timeout: true };
+const tick = () => { if (deadline && (++tickN & 255) === 0 && Date.now() > deadline) throw TIMEOUT; };
+const hAfter = (h, m) => { const g = h.slice(); g[m.i * CF.B + m.j] += m.kind === 'place' ? 1 : -1; return g.join(''); };
 function solveState(s0, maxD) {
-  const seen = new Set([CF.key(s0)]);
+  const seen = new Set([s0.h.join('')]);
   let front = [s0];
   for (let d = 0; front.length && d <= maxD; d++) {
     const next = [];
     for (const s of front) {
+      tick();
       if (CF.walk(s).ok) return d;
       if (d === maxD) continue;
       for (const m of CF.moves(s.h)) {
-        const g = CF.apply(s, m);
-        const k = CF.key(g);
-        if (!seen.has(k)) { seen.add(k); next.push(g); }
+        const k = hAfter(s.h, m);
+        if (!seen.has(k)) { seen.add(k); next.push(CF.apply(s, m)); }
       }
     }
     front = next;
@@ -47,14 +53,15 @@ const oncesAllNeeded = (st, m) => solve({ ...st, once: undefined }, m) !== m;
 // 抜くと最短が増えるか解けなくなる（best 手以内で解けない）
 // 釘 1 本を抜いたとき、best 手以内で解ける形の集まりが変わるか（最短が縮む場合も含む）。S=最短が縮む、O=最短は同じで別の解が増える、-=変わらない
 function solSet(st, maxD) {
-  const s0 = CF.init(st), out = new Set(), seen = new Set([CF.key(s0)]);
+  const s0 = CF.init(st), out = new Set(), seen = new Set([s0.h.join('')]);
   let front = [s0];
   for (let d = 0; front.length && d <= maxD; d++) {
     const next = [];
     for (const s of front) {
+      tick();
       if (CF.walk(s).ok) out.add(s.h.join(''));
       if (d === maxD) continue;
-      for (const m of CF.moves(s.h)) { const g = CF.apply(s, m), k = CF.key(g); if (!seen.has(k)) { seen.add(k); next.push(g); } }
+      for (const m of CF.moves(s.h)) { const k = hAfter(s.h, m); if (!seen.has(k)) { seen.add(k); next.push(CF.apply(s, m)); } }
     }
     front = next;
   }
@@ -88,9 +95,10 @@ function analyze(st) {
   const id = new Map([[s0.h.join(''), 0]]), states = [s0], dist = [0], adj = [];
   for (let x = 0; x < states.length; x++) {
     adj[x] = [];
+    tick();
     for (const m of CF.moves(states[x].h)) {
-      const g = CF.apply(states[x], m), k = g.h.join('');
-      if (!id.has(k)) { id.set(k, states.length); states.push(g); dist.push(dist[x] + 1); }
+      const k = hAfter(states[x].h, m);
+      if (!id.has(k)) { id.set(k, states.length); states.push(CF.apply(states[x], m)); dist.push(dist[x] + 1); }
       adj[x].push(id.get(k));
     }
   }
@@ -131,8 +139,76 @@ function analyze(st) {
   // 逆を向かせる印: 解けた形で、向きが始めと逆の印（ゴール以外）
   const sol = states[atD[0]];
   const rev = sol.marks.filter((k, x) => k.t !== 'goal' && k.d !== s0.marks[x].d).length;
-  return { d, W, states: n, U: atD.length, guess: hit, near, greedy, rev };
+  // 道: 最短で解ける形（1 つ目）で歩いた道のマス（ボール 2 個なら 1 個ずつ）と歩数
+  const wsol = wk[atD[0]];
+  const road = (wsol.paths || [wsol.path]).map((p) => p.map((c) => [c.i, c.j]));
+  return { d, W, states: n, U: atD.length, guess: hit, near, greedy, rev, steps: steps[atD[0]], road };
 }
+
+  // おとりの印を足す（attempt から。marks は目標の形 H の上の印）。道（seenC）の外のマスに曲がる矢印・ばね・右左、道の外の壁に壁の矢印を置く。
+  // o.decoys が 'full' なら道の外の全マスに置き（道の中の印のないマスにも、通る向きのままの矢印を置く）、数なら その個数
+  function addDecoys(o, rnd, ri, H, marks, seenC, dirsAt, visit, goal) {
+    const { A, B } = CF;
+    const kinds = o.decoyKinds || ['turn', 'wall', 'spring', 'rturn'];
+    const tops = kinds.filter((k) => k !== 'wall');
+    const full = o.decoys === 'full';
+    const ky = (a, b) => a + ',' + b;
+    const onceP = o.decoyOnce || 0;
+    const mkTop = (a, b, d0) => {
+      const t = tops[ri(tops.length)];
+      const k = { t, f: [0, a, b, H[a * B + b]], decoy: true, d: t === 'rturn' ? (rnd() < 0.5 ? 1 : -1) : d0 != null ? d0 : ri(4) };
+      if (onceP && rnd() < onceP) k.once = true;
+      marks.push(k);
+    };
+    if (tops.length) {
+      const marked = new Set(marks.filter((k) => k.t === 'turn' || k.t === 'spring' || k.t === 'rturn').map((k) => ky(k.f[1], k.f[2])));
+      const cells = [];
+      for (let a = 0; a < A; a++) for (let b = 0; b < B; b++) if (!seenC.has(ky(a, b))) cells.push([a, b]);
+      let pick = cells;
+      if (!full) { pick = []; const pool = cells.slice(); const n = Math.min(o.decoys, pool.length); while (pick.length < n) pick.push(pool.splice(ri(pool.length), 1)[0]); }
+      for (const [a, b] of pick) mkTop(a, b);
+      if (full && !o.revisit) {
+        // 道の中で印のないマス（始めとゴールは除く）には、通る向きのまま進む矢印
+        for (const k of seenC) {
+          const [a, b] = k.split(',').map(Number);
+          if (marked.has(k) || k === ky(marks[0].f[1], marks[0].f[2]) || k === ky(goal[0], goal[1]) || visit.get(k) !== 1) continue;
+          const dd = dirsAt.get(k);
+          if (dd && dd.length === 1) marks.push({ t: 'turn', f: [0, a, b, H[a * B + b]], d: dd[0], decoy: true });
+        }
+      }
+    }
+    if (kinds.includes('wall')) {
+      const have = new Set(marks.filter((k) => k.t === 'wall').map((k) => k.f.join()));
+      const faces = [], seenF = new Set();
+      for (let a = 0; a < A; a++) for (let b = 0; b < B; b++) for (let e = 0; e < 4; e++) {
+        const na = a + CF.DI[e], nb = b + CF.DJ[e];
+        if (na < 0 || nb < 0 || na >= A || nb >= B) continue;
+        const df = H[na * B + nb] - H[a * B + b];
+        if (Math.abs(df) !== 1) continue;
+        const f = CF.wallFace(H, a, b, e, df);
+        if (!f || have.has(f.join()) || seenF.has(f.join()) || (!o.rand && f[1] !== (f[0] === 1 ? A : B))) continue;
+        seenF.add(f.join()); faces.push(f);
+      }
+      const nW = o.decoyWalls != null ? o.decoyWalls : (full ? ri(4) : tops.length ? ri(1 + Math.floor(o.decoys / 3)) : o.decoys);
+      for (let n = 0; n < nW && faces.length; n++) {
+        const k = { t: 'wall', f: faces.splice(ri(faces.length), 1)[0], d: rnd() < 0.5 ? 1 : -1, decoy: true };
+        if (onceP && rnd() < onceP) k.once = true;
+        marks.push(k);
+      }
+    }
+  }
+
+  // 始めの形 H0 から、毎手 H0 との差（違う立方体の数）が 1 ずつ増える手を w 回選ぶ。できなければ null。seq に手を入れる
+  function monoWalk(s, H0, w, ri, seq) {
+    const B = CF.B;
+    for (let n = 0; n < w; n++) {
+      const ms = CF.moves(s.h).filter((m) => { const v = s.h[m.i * B + m.j], v0 = H0[m.i * B + m.j]; return m.kind === 'remove' ? v <= v0 : v >= v0; });
+      if (!ms.length) return null;
+      const m = ms[ri(ms.length)];
+      seq.push(m); s = CF.apply(s, m);
+    }
+    return s;
+  }
 
   // 最短 w 手の面の候補を作る。o: { rand, nPins, wantSprings, wantR, minT, noWall, nStars, starWall, minM, maxM, jump2, dbg, lenSpan, exactT, exactW }
   // rnd() は 0〜1 の乱数、ri(n) は 0〜n-1 の整数。釘の列・始めの形・手・印を作り、最短がちょうど w のものだけを返す
@@ -154,6 +230,8 @@ function analyze(st) {
     const H0 = s.h.slice();
     if (rand && H0.every((v) => v === H0[0])) return null;   // 平らな形は立方体と変わらない
     const seq = [];
+    if (o.mono) { s = monoWalk(s, H0, w, ri, seq); if (!s) return null; }   // 長い手数: 毎手、始めの形との差が 1 ずつ増える手だけ選ぶ（最短＝w が保てる）
+    else {
     for (let n = 0; n < w; n++) {
       const ms = CF.moves(s.h).filter((m) => !seq.length || !(m.i === seq[seq.length - 1].i && m.j === seq[seq.length - 1].j));
       if (!ms.length) break;
@@ -161,6 +239,7 @@ function analyze(st) {
       seq.push(m); s = CF.apply(s, m);
     }
     if (seq.length < w) return null;
+    }
     // 目標の形の上を歩いて、曲がる・登る・降りるところに印を置く
     const H = s.h;
     let i = ri(A), j = ri(B), d = ri(4);
@@ -240,18 +319,23 @@ function analyze(st) {
     const pickS = [];
     while (pickS.length < nStars) { const c = cand[ri(cand.length)]; if (!pickS.includes(c)) pickS.push(c); }
     if (starWall && nStars && !pickS.some((c) => c.wall)) return null;
+    // おとり（o.decoys = 個数か 'full'）: 解く道の外のマスと壁に、使わない印を置く。置いたあとも最短が w のままかは、最後の solve が確かめる
+    if (o.decoys) addDecoys(o, rnd, ri, H, marks, seenC, dirsAt, visit, [i, j]);
     marks.push({ t: 'goal', f: [0, i, j, H[i * B + j]], d: 0 });
     for (const c of pickS) marks.push({ t: 'star', f: c.f, d: 0 });
     // 手をさかのぼって、始めの形のときの印の位置にする
     let back = { h: H, marks };
     for (let n = seq.length - 1; n >= 0; n--) back = CF.apply(back, CF.inverse(seq[n]));
+    const dk = o.decoys ? (o.decoyKinds || ['turn', 'wall', 'spring', 'rturn']) : [];
     const st = rand ? { h0: H0, turns: [], walls: [] } : { turns: [], walls: [] };
-    if (wantSprings) st.springs = [];
-    if (wantR) st.rturns = [];
+    if (wantSprings || dk.includes('spring')) st.springs = [];
+    if (wantR || dk.includes('rturn')) st.rturns = [];
     if (nPins) st.pins = pins;
     let bad = false;
-    const once = {};
-    const oi = (key, k) => { if (k.once) (once[key] = once[key] || []).push(st[key].length - 1); };
+    const once = {}, dec = {};
+    const oi = (key, k) => { if (k.once) (once[key] = once[key] || []).push(st[key].length - 1); if (k.decoy) (dec[key] = dec[key] || []).push(st[key].length - 1); };
+    // 始めの形に戻したとき、立方体の外の面や、高さが合わない面に来るおとりは捨てる
+    back.marks = back.marks.filter((k) => !k.decoy || rand || (k.f[0] ? k.f[1] === (k.f[0] === 1 ? A : B) : k.f[3] === C));
     for (const k of back.marks) {
       if (k.t === 'start') st.start = [k.f[1], k.f[2], k.d];
       else if (k.t === 'goal') st.goal = [k.f[1], k.f[2]];
@@ -264,6 +348,7 @@ function analyze(st) {
     }
     if (Object.keys(once).length) st.once = once;
     if (bad || (!rand && back.marks.some((k) => k.f[0] === 0 && k.f[3] !== C))) return null;
+    if (Object.keys(dec).length) st._dec = dec;
     const m = solve(st, w);
     if (o.dbg) console.log(w, m, JSON.stringify(st));
     if (m !== w) return null;
@@ -484,9 +569,38 @@ function analyze(st) {
     return { none: true, tries };
   }
 
+  // 大量に作る用（tools/mass.mjs）。cfg の条件で候補を 1 つ作って指標をつける。できなければ null。
+  // o は attempt の設定。o.decoys があるときは「印が全部要る」ふるいをせず（おとりは要らない印）、最短が w のままかは attempt が確かめる。o.uniq なら U=1 のものだけ
+  // 返り値: { st, best, metrics, decoys（おとりの印の番号 { turns: [], walls: [] …}） }
+  function candidate(o, rnd, ri, w) {
+    const st = attempt(o, rnd, ri, w);
+    if (!st) return null;
+    const bw = st._best || w, decoys = st._dec || null;
+    delete st._best; delete st._dec;
+    if (!o.decoys) {
+      const o2 = { ...o, uniq: false };
+      let ok;
+      if (o.avoid) { CF.collide = false; try { ok = sieve(st, w, o2); } finally { CF.collide = true; } }
+      else ok = sieve(st, bw, o2);
+      if (!ok) return null;
+    }
+    // おとりを全部抜いても最短が w のまま（おとりが道をふさいで最短を延ばしていない）
+    if (decoys) {
+      let free = st;
+      for (const key of Object.keys(decoys)) for (const idx of decoys[key].slice().sort((a, b) => b - a)) free = dropAt(free, key, idx);
+      if (solve(free, w) !== w) return null;
+    }
+    const metrics = analyze(st);
+    if (metrics.d !== bw) return null;
+    if (o.uniq && metrics.U !== 1) return null;
+    return { st, best: bw, metrics, decoys };
+  }
+  // 1 つの面にかけてよい時刻（ミリ秒。0 で無制限）。超えたら solve・analyze が TIMEOUT を投げる（candidate を呼ぶ側で受ける）
+  const setDeadline = (t) => { deadline = t; };
+
   const cnt = (x) => x.turns.length + x.walls.length + (x.springs || []).length + (x.rturns || []).length;
 
-  return { oncesNeeded, oncesAllNeeded, solve, solveState, solSet, pinKind, starKind, allNeeded, wallsNeeded, parts, analyze, attempt, sieve, lab, cnt };
+  return { oncesNeeded, oncesAllNeeded, solve, solveState, solSet, pinKind, starKind, allNeeded, wallsNeeded, parts, analyze, attempt, sieve, lab, cnt, candidate, setDeadline, TIMEOUT, dropAt };
   }
   if (typeof module !== 'undefined') module.exports = create;
   else root.CFGen = create;
