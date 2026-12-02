@@ -63,6 +63,9 @@ button { font: inherit; color: inherit; }
   flex: 1; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.06);
   border-radius: 12px; padding: 14px 8px; font-weight: 700; cursor: pointer;
 }
+.btn--icon { flex: 0 0 56px; padding: 14px 0; display: inline-flex; align-items: center; justify-content: center; }
+.btn--icon[aria-pressed="true"] { background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
+.btn--icon.busy { opacity: 0.5; cursor: progress; }
 .btn--main { flex: 1.4; background: #F5C73B; border-color: #F5C73B; color: #0d0d16; }
 .btn:disabled { opacity: 0.35; cursor: default; }
 

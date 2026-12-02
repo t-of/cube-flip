@@ -69,6 +69,7 @@ function loadStage(n) {
   ({ h, marks } = CF.init(st));
   history = [];
   anim = null; walker = null;
+  answerStop(); assisted = false;
   mode = 'edit';
   ui();
   draw();
@@ -106,11 +107,17 @@ function ui() {
   $('count').textContent = `手数 ${history.length} / 最短 ${st.best}`;
   const go = $('go');
   go.textContent = mode === 'failed' ? 'やり直す' : mode === 'cleared' ? (setName === LAB || stageNo + 1 < stages().length ? '次へ' : '最初から') : '出発';
-  go.disabled = mode === 'walking' || !!anim;
+  go.disabled = mode === 'walking' || !!anim || !!auto;
   if (setName === LAB) labUi();
   $('listOpen').disabled = mode === 'walking' || !!anim;
-  $('undo').disabled = !history.length || mode === 'walking' || mode === 'cleared' || !!anim;
-  $('reset').disabled = (!history.length && mode === 'edit') || mode === 'walking' || !!anim;
+  $('undo').disabled = !history.length || mode === 'walking' || mode === 'cleared' || !!anim || !!auto;
+  $('reset').disabled = (!history.length && mode === 'edit') || mode === 'walking' || !!anim || !!auto;
+  const ans = $('answer');
+  ans.disabled = mode === 'walking' || (!!anim && !auto) || !!answerBusy;
+  ans.classList.toggle('busy', !!answerBusy);
+  ans.setAttribute('aria-pressed', String(!!auto));
+  // 再生中は止めるボタン（■）に変わる
+  $('answerIcon').setAttribute('d', auto ? 'M6 6h12v12H6z' : ANSWER_ICON);
 }
 
 function resize() {
@@ -511,8 +518,8 @@ function tick() {
     const hitEnd = REDUCED && REDUCED.matches ? 600 : HITLEN * STEP + 100;
     if (performance.now() - walker.t0 >= n * STEP + (walker.ok ? 0 : walker.out ? STEP + FALL : walker.hit ? hitEnd : 150)) {
       mode = walker.ok ? 'cleared' : 'failed';
-      if (walker.ok && setName === LAB) labCleared();
-      else if (walker.ok) saveProgress(st.id, history.length);
+      if (walker.ok && setName === LAB && !assisted) labCleared();
+      else if (walker.ok && !assisted) saveProgress(st.id, history.length);
       ui(); draw();
       return;
     }
@@ -522,6 +529,12 @@ function tick() {
 
 function flip(m, record) {
   if (mode !== 'edit' || anim) return;
+  if (auto && REDUCED && REDUCED.matches) {   // 動きを減らす設定の答えは、動きなしで切り替える
+    ({ h, marks } = CF.apply({ h, marks }, m));
+    if (record) history.push(m);
+    ui(); draw();
+    return;
+  }
   const ff = CF.flipFaces(h, m);
   const prev = marks, moved = new Set();
   prev.forEach((k, x) => { if (ff.from.some((f) => CF.same(f, k.f))) moved.add(x); });
@@ -533,6 +546,7 @@ function flip(m, record) {
 }
 
 cv.addEventListener('pointerdown', (e) => {
+  if (auto) return answerStop(true);   // 答えの再生中に盤を押すと止まる
   if (mode !== 'edit' || anim) return;
   const r = cv.getBoundingClientRect();
   const d = cv.width / r.width;
@@ -558,10 +572,7 @@ cv.addEventListener('pointerdown', (e) => {
 // 失敗のあとは、キャラをスタートに戻す
 function backToEdit() { walker = null; mode = 'edit'; ui(); draw(); }
 
-$('go').addEventListener('click', () => {
-  if (mode === 'failed') return backToEdit();
-  if (mode === 'cleared') return setName === LAB ? labMake() : loadStage(stageNo + 1 < stages().length ? stageNo + 1 : 0);
-  if (mode !== 'edit' || anim) return;
+function start() {
   const w = CF.walk({ h, marks });
   // T[n] は n 番目の着地の時刻（STEP 単位）。とぶ区間は 2 STEP（0.6 秒）
   // 2 個のときは全員が同じ歩で進み、誰かが跳ぶ歩は 2 STEP
@@ -571,6 +582,62 @@ $('go').addEventListener('click', () => {
   mode = 'walking';
   ui();
   requestAnimationFrame(tick);
+}
+$('go').addEventListener('click', () => {
+  if (mode === 'failed') return backToEdit();
+  if (mode === 'cleared') return setName === LAB ? labMake() : loadStage(stageNo + 1 < stages().length ? stageNo + 1 : 0);
+  if (mode !== 'edit' || anim || auto) return;
+  start();
+});
+
+// ---- 答え: 始めの形に戻し、最短の手順を 1 手ずつ再生してから歩かせる ----
+// 手順は gen-worker.js で求め（重い面でも画面が止まらない）、面ごとに覚える。答えで解けた面は記録に残さない（assisted）。
+const ANSWER_ICON = 'M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zM9 20h6v1.5a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5z';
+const ANSWER_GAP = 600;       // 1 手ごとの間（ミリ秒）
+const answers = new Map();    // 面の中身 → 手の列
+let auto = null;              // 再生中 { timer }
+let answerBusy = null;        // 求めている最中 { worker }
+let assisted = false;         // この盤は答えを使った（解けても記録しない）
+function answerStop(redraw) {
+  if (answerBusy) { if (answerBusy.worker) answerBusy.worker.terminate(); answerBusy = null; }
+  if (!auto) return;
+  clearTimeout(auto.timer);
+  auto = null;
+  if (redraw) { ui(); draw(); }
+}
+function answerSolve(done) {
+  const key = JSON.stringify(st);
+  if (answers.has(key)) return done(answers.get(key));
+  const me = answerBusy = {};
+  const fin = (moves) => { if (answerBusy !== me) return; answerBusy = null; if (moves) answers.set(key, moves); ui(); done(moves); };
+  try {
+    me.worker = new Worker('./gen-worker.js');
+    me.worker.onmessage = (e) => { me.worker.terminate(); fin(e.data.moves); };
+    me.worker.onerror = () => { me.worker.terminate(); fin(null); };
+    me.worker.postMessage({ solve: { ...st, size: st.size || LAB_SIZE } });
+  } catch { fin(null); return; }
+  ui();
+}
+function answerPlay(moves) {
+  if (!moves) return;
+  const stage = st;
+  loadStage(stageNo);
+  assisted = true;
+  auto = { timer: 0 };
+  ui();
+  let n = 0;
+  const step = () => {
+    if (!auto || st !== stage) return;
+    if (n < moves.length) { flip(moves[n++], true); auto.timer = setTimeout(step, ANSWER_GAP); return; }
+    auto = null;
+    start();
+  };
+  auto.timer = setTimeout(step, 300);
+}
+$('answer').addEventListener('click', () => {
+  if (auto || answerBusy) return answerStop(true);
+  if (mode === 'walking' || anim) return;
+  answerSolve(answerPlay);
 });
 $('undo').addEventListener('click', () => {
   if (mode === 'failed') backToEdit();

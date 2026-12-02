@@ -33,6 +33,25 @@ function solveState(s0, maxD) {
   return -1;
 }
 const solve = (st, maxD = 16) => solveState(CF.init(st), maxD);
+// solveState と同じ探索で、最短の手の列を返す（なければ null）。答えのボタンが使う
+function solveMoves(s0, maxD) {
+  const seen = new Set([s0.h.join('')]);
+  let front = [{ s: s0, par: null, m: null }];
+  for (let d = 0; front.length && d <= maxD; d++) {
+    const next = [];
+    for (const n of front) {
+      tick();
+      if (CF.walk(n.s).ok) { const out = []; for (let x = n; x.par; x = x.par) out.push(x.m); return out.reverse(); }
+      if (d === maxD) continue;
+      for (const m of CF.moves(n.s.h)) {
+        const k = hAfter(n.s.h, m);
+        if (!seen.has(k)) { seen.add(k); next.push({ s: CF.apply(n.s, m), par: n, m }); }
+      }
+    }
+    front = next;
+  }
+  return null;
+}
 
 // 印を 1 つ抜いた st（start・goal は抜かない）
 const parts = (st) => [...(st.turns || []).map((x) => ['turns', x]), ...(st.springs || []).map((x) => ['springs', x]), ...(st.rturns || []).map((x) => ['rturns', x]), ...(st.walls || []).map((x) => ['walls', x])];
@@ -600,7 +619,7 @@ function analyze(st) {
 
   const cnt = (x) => x.turns.length + x.walls.length + (x.springs || []).length + (x.rturns || []).length;
 
-  return { oncesNeeded, oncesAllNeeded, solve, solveState, solSet, pinKind, starKind, allNeeded, wallsNeeded, parts, analyze, attempt, sieve, lab, cnt, candidate, setDeadline, TIMEOUT, dropAt };
+  return { oncesNeeded, oncesAllNeeded, solve, solveState, solveMoves, solSet, pinKind, starKind, allNeeded, wallsNeeded, parts, analyze, attempt, sieve, lab, cnt, candidate, setDeadline, TIMEOUT, dropAt };
   }
   if (typeof module !== 'undefined') module.exports = create;
   else root.CFGen = create;
